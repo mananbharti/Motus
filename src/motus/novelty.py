@@ -1,0 +1,128 @@
+"""Per-frame novelty from bitstream signals (master doc, section 5.3).
+
+    novelty(t) = w1 * norm(mv_mag_mean(t)) + w2 * norm(mv_mag_p95(t))
+               + w3 * norm(log(packet_bytes(t))) + w4 * is_keyframe_or_scene_boundary(t)
+
+``norm`` is a per-video robust z-score (median / MAD). When a signal is unavailable (Tier 0
+only, or a codec without motion vectors) its term is dropped and the remaining weights are
+scaled up so they keep the same total; missing values are never filled with zeros.
+
+Packet bytes can be normalised three ways (``BytesMode``):
+- ``raw``: the doc's formula, z-score of log bytes over all frames.
+- ``per_type``: log bytes centred on the median of their own picture type (I, P, B, hidden),
+  so an I-frame is compared with other I-frames instead of looking novel just for being an
+  I-frame. One pooled robust scale is used for all types: a type with only a few frames (often
+  the I-frames) would otherwise get an unstable scale of its own.
+- ``per_type_detrended``: ``per_type`` after subtracting a slow per-type trend (block medians
+  over ``detrend_s`` seconds), which removes bitrate drift from rate control.
+``raw`` is the default until the dev split shows otherwise (ablation target).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+import numpy as np
+import numpy.typing as npt
+
+from motus.bitstream import FrameType
+from motus.packets import VideoPackets
+
+F64 = npt.NDArray[np.float64]
+BytesMode = Literal["raw", "per_type", "per_type_detrended"]
+_MAD_TO_SIGMA = 1.4826
+
+
+def robust_z(x: npt.ArrayLike) -> F64:
+    """Median/MAD z-score. NaNs stay NaN. A constant signal maps to zeros."""
+    a = np.asarray(x, dtype=np.float64)
+    out = np.full_like(a, np.nan)
+    ok = ~np.isnan(a)
+    if not ok.any():
+        return out
+    v = a[ok]
+    med = np.median(v)
+    scale = _MAD_TO_SIGMA * np.median(np.abs(v - med))
+    if scale <= 1e-12:  # more than half the values identical: fall back to mean deviation
+        scale = float(np.mean(np.abs(v - med)))
+    out[ok] = (v - med) / scale if scale > 1e-12 else 0.0
+    return out
+
+
+def _block_trend(t: F64, y: F64, block_s: float) -> F64:
+    """Slow trend of ``y`` over time: medians of ``block_s`` blocks, linearly interpolated."""
+    if y.size < 3:
+        return np.full_like(y, np.median(y) if y.size else 0.0)
+    blocks = np.floor((t - t[0]) / block_s).astype(np.int64)
+    ids = np.unique(blocks)
+    centers = np.array([t[blocks == b].mean() for b in ids])
+    medians = np.array([np.median(y[blocks == b]) for b in ids])
+    return np.asarray(np.interp(t, centers, medians), dtype=np.float64)
+
+
+def bytes_signal(packets: VideoPackets, mode: BytesMode = "raw", detrend_s: float = 10.0) -> F64:
+    """Normalised log packet size per frame, in presentation order."""
+    logb = np.log(np.maximum(packets.size, 1).astype(np.float64))
+    if mode == "raw":
+        return robust_z(logb)
+    groups = packets.ftype.astype(np.int64).copy()
+    groups[packets.hidden] = 100  # hidden reference frames form their own group
+    resid = np.empty_like(logb)
+    for g in np.unique(groups):
+        m = groups == g
+        y = logb[m]
+        if mode == "per_type_detrended":
+            y = y - _block_trend(packets.t[m], y, detrend_s)
+        resid[m] = y - np.median(y)
+    return robust_z(resid)
+
+
+@dataclass(frozen=True)
+class NoveltyWeights:
+    """Hand-set initial weights. Fit on the dev split only, never on test (master doc 5.3)."""
+
+    mv_mean: float = 1.0
+    mv_p95: float = 0.5
+    log_bytes: float = 1.0
+    boundary: float = 0.5
+
+
+def novelty(
+    *,
+    bytes_z: F64 | None,
+    boundary: npt.NDArray[np.bool_] | None,
+    mv_mean_z: F64 | None = None,
+    mv_p95_z: F64 | None = None,
+    weights: NoveltyWeights = NoveltyWeights(),
+) -> F64:
+    """Combine the available signals. Every given array must have one value per frame."""
+    terms: list[tuple[float, F64]] = []
+    if mv_mean_z is not None:
+        terms.append((weights.mv_mean, mv_mean_z))
+    if mv_p95_z is not None:
+        terms.append((weights.mv_p95, mv_p95_z))
+    if bytes_z is not None:
+        terms.append((weights.log_bytes, bytes_z))
+    if boundary is not None:
+        terms.append((weights.boundary, boundary.astype(np.float64)))
+    if not terms:
+        raise ValueError("novelty needs at least one signal")
+    n = terms[0][1].size
+    if any(arr.size != n for _, arr in terms):
+        raise ValueError("all signals must have one value per frame")
+    total = weights.mv_mean + weights.mv_p95 + weights.log_bytes + weights.boundary
+    present = sum(w for w, _ in terms)
+    scale = total / present if present > 0 else 1.0
+    out = np.zeros(n, dtype=np.float64)
+    for w, arr in terms:
+        out += (w * scale) * np.nan_to_num(arr, nan=0.0)
+    return out
+
+
+def tier0_novelty(
+    packets: VideoPackets, mode: BytesMode = "raw", weights: NoveltyWeights = NoveltyWeights()
+) -> F64:
+    """Novelty from packet statistics alone: bytes plus the keyframe indicator."""
+    boundary = packets.key | (packets.ftype == FrameType.I)
+    return novelty(bytes_z=bytes_signal(packets, mode), boundary=boundary, weights=weights)

@@ -1,0 +1,27 @@
+# Private planning docs (not for the public repo)
+MOTUS-master-doc.md
+PLAN.md
+
+# Benchmark data, model weights, caches and run outputs
+/data/
+/models/
+/runs/
+*.gguf
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store

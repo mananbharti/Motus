@@ -1,0 +1,28 @@
+{
+ "gate": "P0 Tier 0 > 100x realtime",
+ "cpu": "Intel(R) Core(TM) i7-14650HX",
+ "python": "3.12.16",
+ "date": "2026-12-18",
+ "runs": [
+  {
+   "file": "synth5m.mp4",
+   "codec": "h264",
+   "resolution": "1280x720",
+   "duration_s": 300.0,
+   "frames": 9000,
+   "median_elapsed_s": 0.1041,
+   "x_realtime": 2880.9,
+   "pass": true
+  },
+  {
+   "file": "synth1080_10m.mp4",
+   "codec": "h264",
+   "resolution": "1920x1080",
+   "duration_s": 600.0,
+   "frames": 18000,
+   "median_elapsed_s": 0.2295,
+   "x_realtime": 2614.5,
+   "pass": true
+  }
+ ]
+}

@@ -1,0 +1,67 @@
+# MOTUS
+
+**Codec-domain video input allocator for AI agents.** MOTUS reads a video's compressed
+bitstream (packet sizes, frame types, motion vectors) and its audio track, and decides which
+frames a vision-language model should see, and at what resolution, before any model sees a
+pixel. It runs on CPU, works with any VLM, and will be exposed to agents as an MCP server.
+
+Not affiliated with [thu-ml/Motus](https://github.com/thu-ml/Motus), an unrelated world-model
+project. The name is a working name and may change.
+
+> **Status: pre-release, under active development.** Only what is listed as working below
+> exists. There are no accuracy results yet: no model has answered a question through MOTUS.
+
+## What works today
+
+| Piece | State |
+|---|---|
+| Probe: container and stream facts from headers | working, tested |
+| Tier 0: one demux pass, per-packet size, time, keyframe flag | working, tested |
+| Frame types (I/P/B) parsed from packet headers, no decoding: H.264, HEVC, VP9, AV1, MPEG-4 Part 2, MPEG-2 | working; tested against decoder-reported types on synthetic encodes |
+| Codec capability detection (motion vectors, QP) on the actual file | working, tested |
+| Novelty v0: packet bytes + keyframes, robust z-scores | working, tested; weights not yet fitted |
+| Tier 1 motion vectors, allocator, frame extraction, audio, index, MCP server | not built yet |
+
+## Codec support (measured)
+
+Measured with PyAV 19.1 (bundled FFmpeg, libavcodec 63.24) by decoding with motion-vector and
+encoding-parameter export switched on. `motus probe FILE --detect` re-measures on your file.
+
+| Codec | Frame types from packets | Motion vectors | Per-frame QP |
+|---|---|---|---|
+| H.264 | yes | yes | yes |
+| MPEG-4 Part 2 | yes | yes | yes |
+| HEVC | yes | no | no |
+| VP9 | yes | no | yes |
+| AV1 | yes | no | no |
+
+Codecs without motion vectors run on packet statistics only, and MOTUS says so in its output.
+MOTUS decodes with PyAV's bundled FFmpeg, so it does not depend on the system `ffmpeg`.
+
+## Tier 0 speed (synthetic clips, not yet real footage)
+
+On an Intel Core i7-14650HX, a 10-minute 1080p30 H.264 clip (NVENC, B-frames, AAC) takes
+0.23 s for the full Tier 0 pass including frame-type parsing and novelty: about 2,600x
+realtime. The file was in the OS page cache; cold-disk and real-footage numbers will replace
+this. Reproduce with `python scripts/gate_p0.py VIDEO`.
+
+## Try it (development install)
+
+```
+uv sync --extra bench
+uv run motus probe clip.mp4 --detect
+uv run motus tier0 clip.mp4 --mode per_type
+```
+
+## Research positioning
+
+MOTUS does not claim to invent codec-domain frame selection. Selecting frames from signals in
+the compressed bitstream was shown by **CodecSelect** (Zanella et al., arXiv 2611.36681), and
+**CoPE-VideoLM** (arXiv 2602.13191) uses codec primitives at the token level. MOTUS aims to be a
+usable, model-agnostic tool built on the signals FFmpeg exposes publicly. It does not use
+CodecSelect's residual-energy or intra-block-ratio signals, which FFmpeg's public API does not
+export.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
