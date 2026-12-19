@@ -1,0 +1,199 @@
+"""Tables from run logs: accuracy with 95% CIs, paired tests, tokens and latency.
+
+    python -m bench.score bench/results/<run> [--baseline uniform]
+
+Confidence intervals resample videos, not questions (a video's questions are correlated):
+10,000 cluster-bootstrap draws, seed 0. Each method is compared with the baseline on the same
+questions: the accuracy difference with a paired cluster-bootstrap CI, and McNemar's exact
+two-sided test on the discordant pairs. Failed rows (a method erroring on a video) count as
+wrong and are listed. Writes summary.md and summary.json next to the logs.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from collections import defaultdict
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+DRAWS = 10_000
+
+
+def read(paths: Iterable[Path]) -> list[dict[str, Any]]:
+    rows = []
+    for p in paths:
+        for line in p.read_text().splitlines():
+            if line.strip():
+                rows.append(json.loads(line))
+    return rows
+
+
+def cluster_ci(groups: dict[str, list[float]], seed: int = 0) -> tuple[float, float]:
+    """95% percentile interval of the pooled mean, resampling whole groups (videos)."""
+    if not groups:
+        return (math.nan, math.nan)
+    sums = np.array([sum(v) for v in groups.values()], dtype=np.float64)
+    counts = np.array([len(v) for v in groups.values()], dtype=np.float64)
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, len(sums), size=(DRAWS, len(sums)))
+    stats = sums[idx].sum(axis=1) / counts[idx].sum(axis=1)
+    lo, hi = np.percentile(stats, [2.5, 97.5])
+    return float(lo), float(hi)
+
+
+def mcnemar(b: int, c: int) -> float:
+    """Exact two-sided McNemar p-value for ``b`` and ``c`` discordant pairs."""
+    n = b + c
+    if n == 0:
+        return 1.0
+    k = min(b, c)
+    tail = sum(math.comb(n, i) for i in range(k + 1)) / 2**n
+    return min(1.0, 2 * tail)
+
+
+def _mean(xs: Iterable[Any]) -> float | None:
+    vals = [float(x) for x in xs if x is not None]
+    return float(np.mean(vals)) if vals else None
+
+
+def summarize(rows: list[dict[str, Any]], baseline: str = "uniform") -> list[dict[str, Any]]:
+    cells: dict[tuple[Any, ...], list[dict[str, Any]]] = defaultdict(list)
+    for r in rows:
+        cells[(r["task"], r["split"], r["subtitles"], r["match"], r["method"], r["budget"])].append(
+            r
+        )
+    out = []
+    for key, rs in sorted(cells.items(), key=lambda kv: (kv[0][:4], kv[0][5], kv[0][4])):
+        task, split, subs, match, method, budget = key
+        by_video: dict[str, list[float]] = defaultdict(list)
+        for r in rs:
+            if "correct" in r:  # plan-only rows carry costs, not answers
+                by_video[r["video"]].append(float(bool(r["correct"])))
+        n = len(rs)
+        answered = sum(len(v) for v in by_video.values())
+        acc = sum(sum(v) for v in by_video.values()) / answered if answered else None
+        first: dict[str, dict[str, Any]] = {}
+        for r in rs:
+            first.setdefault(r["video"], r)
+        entry: dict[str, Any] = {
+            "task": task,
+            "split": split,
+            "subtitles": subs,
+            "match": match,
+            "method": method,
+            "budget": budget,
+            "n": n,
+            "videos": len(by_video),
+            "accuracy": acc,
+            "ci": cluster_ci(by_video),
+            "errors": sum(1 for r in rs if "error" in r),
+            "unparsed": sum(1 for r in rs if "reply" in r and r.get("pred") is None),
+            "frames": _mean([len(r.get("frames", [])) for r in rs if "frames" in r]),
+            "visual_tokens": _mean([r.get("visual_tokens") for r in rs]),
+            "prompt_tokens": _mean([r.get("prompt_tokens") for r in rs]),
+            "prep_s_per_video": _mean([r.get("prep_s") for r in first.values()]),
+            "select_s": _mean([r.get("select_s") for r in rs]),
+            "extract_s": _mean([r.get("extract_s") for r in rs]),
+            "vlm_s": _mean([r.get("vlm_s") for r in rs]),
+        }
+        base = cells.get((task, split, subs, match, baseline, budget))
+        if base is not None and method != baseline:
+            mine = {r["qid"]: r for r in rs}
+            theirs = {r["qid"]: r for r in base}
+            shared = sorted(set(mine) & set(theirs))
+            diff: dict[str, list[float]] = defaultdict(list)
+            b = c = 0
+            for qid in shared:
+                x, y = bool(mine[qid].get("correct")), bool(theirs[qid].get("correct"))
+                diff[mine[qid]["video"]].append(float(x) - float(y))
+                b += x and not y
+                c += y and not x
+            if shared:
+                entry["vs_baseline"] = {
+                    "baseline": baseline,
+                    "n": len(shared),
+                    "delta": sum(sum(v) for v in diff.values()) / len(shared),
+                    "ci": cluster_ci(diff),
+                    "wins": b,
+                    "losses": c,
+                    "p": mcnemar(b, c),
+                }
+        out.append(entry)
+    return out
+
+
+def _f(x: float | None, fmt: str) -> str:
+    return "-" if x is None or (isinstance(x, float) and math.isnan(x)) else format(x, fmt)
+
+
+def markdown(summary: list[dict[str, Any]]) -> str:
+    lines: list[str] = []
+    cond = None
+    for e in summary:
+        c = (e["task"], e["split"], e["subtitles"], e["match"])
+        if c != cond:
+            cond = c
+            lines += [
+                "",
+                f"### {e['task']} {e['split']}, subtitles: {e['subtitles']}, matched {e['match']}",
+                "",
+                "| method | N | questions | accuracy % [95% CI] | vs baseline, points [95% CI] | "
+                "wins/losses | McNemar p | visual tok/q | prompt tok/q | prep s/video | "
+                "select s/q | extract s/q | VLM s/q |",
+                "|---|---:|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+            ]
+        lo, hi = e["ci"]
+        acc = "-"
+        if e["accuracy"] is not None:
+            acc = f"{100 * e['accuracy']:.1f} [{100 * lo:.1f}, {100 * hi:.1f}]"
+        vs = e.get("vs_baseline")
+        if vs:
+            dlo, dhi = vs["ci"]
+            delta = f"{100 * vs['delta']:+.1f} [{100 * dlo:+.1f}, {100 * dhi:+.1f}]"
+            wl, p = f"{vs['wins']}/{vs['losses']}", f"{vs['p']:.3f}"
+        else:
+            delta, wl, p = "-", "-", "-"
+        flags = ""
+        if e["errors"]:
+            flags += f" ({e['errors']} failed)"
+        if e["unparsed"]:
+            flags += f" ({e['unparsed']} unparsed)"
+        lines.append(
+            f"| {e['method']}{flags} | {e['budget']} | {e['n']} | {acc} | {delta} | {wl} | {p} | "
+            f"{_f(e['visual_tokens'], '.0f')} | {_f(e['prompt_tokens'], '.0f')} | "
+            f"{_f(e['prep_s_per_video'], '.2f')} | {_f(e['select_s'], '.3f')} | "
+            f"{_f(e['extract_s'], '.2f')} | {_f(e['vlm_s'], '.2f')} |"
+        )
+    return "\n".join(lines).strip() + "\n"
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(prog="python -m bench.score")
+    p.add_argument("runs", type=Path, nargs="+", help="run folders (or .jsonl files)")
+    p.add_argument("--baseline", default="uniform")
+    a = p.parse_args(argv)
+    files = []
+    for r in a.runs:
+        if r.is_file():
+            files.append(r)
+        elif (r / "rows.jsonl").is_file():
+            files.append(r / "rows.jsonl")
+        elif (r / "plans.jsonl").is_file():
+            files.append(r / "plans.jsonl")
+    if not files:
+        raise SystemExit("no .jsonl logs found")
+    summary = summarize(read(files), a.baseline)
+    md = markdown(summary)
+    if len(a.runs) == 1 and a.runs[0].is_dir():
+        (a.runs[0] / "summary.md").write_text(md)
+        (a.runs[0] / "summary.json").write_text(json.dumps(summary, indent=1) + "\n")
+    print(md)
+
+
+if __name__ == "__main__":
+    main()

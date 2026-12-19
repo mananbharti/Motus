@@ -32,7 +32,7 @@ project. The name is a working name and may change.
 | Speech recognition (faster-whisper) | not built: its packages are not installed yet |
 | Index and cache: content-addressed, reused across renames, rebuilt on format change | working, tested |
 | MCP server: the doc's 7 tools plus `delete_index`, structured errors, inline or saved frames | working; contract-tested in memory and over stdio |
-| Benchmark harness | not built yet |
+| Benchmark harness: Video-MME and EgoSchema loaders; uniform, 1 fps, keyframe, FFmpeg scene-score and mpdecimate baselines; MOTUS variants and ablations; llama.cpp server backend; resumable runner; cluster-bootstrap CIs and McNemar tests | working; tested against a stand-in server; no VLM has been run yet (model still downloading) |
 
 ## Codec support (measured)
 
@@ -103,6 +103,27 @@ by content in `$MOTUS_CACHE` (default `~/.cache/motus`), so a second question ab
 video costs milliseconds. URLs work when `yt-dlp` is installed (tested with a stand-in script,
 not against a live site). Transcripts come from subtitles (sidecar or embedded); speech
 recognition is not built yet.
+
+## Benchmark (`bench/`)
+
+Every method's frames go through the same decoder, resize, JPEG encoder and prompt (lmms-eval's
+Qwen3-VL wording); only which frames, and how large, differ. Rows log measured prompt tokens and
+time per stage, and reruns resume where they stopped.
+
+```
+uv sync --extra bench
+uv run python -m bench.data fetch                 # staged downloads: videos, subtitles, models
+uv run python -m bench.costs --backend qwen3vl-2b  # measure the model's tokens per image
+uv run python -m bench.run --task videomme --split dev --backend qwen3vl-2b \
+    --methods uniform,fps1,keyframe,scene,mpdecimate,motus,motus-fast --budgets 8,16,32,64
+uv run python -m bench.score bench/results/videomme-dev-qwen3vl-2b-none-frames
+```
+
+`--subtitles sampled` puts the cues shown at each method's frames in the prompt (lmms-eval's
+"sampled" mode), and only then may selectors read subtitles. `--match tokens` gives every method
+the visual tokens of N frames at 448 px instead of N frames. `--plan-only` measures selection
+without a VLM. The `mpdecimate` baseline reimplements FFmpeg's rule in NumPy, because PyAV's
+FFmpeg build lacks the filter, so its timing is not FFmpeg's.
 
 ## Research positioning
 

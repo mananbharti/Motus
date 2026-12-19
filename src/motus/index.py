@@ -122,6 +122,11 @@ class VideoIndex:
     def change_points(self) -> list[ChangePoint]:
         return dedupe(self.audio_points + self.semantic_points, AllocatorConfig().merge_s)
 
+    @property
+    def size(self) -> tuple[int, int]:
+        v = self.meta["media"]["video"]
+        return int(v["width"]), int(v["height"])
+
     def allocate(
         self,
         budget: int,
@@ -131,20 +136,27 @@ class VideoIndex:
         query: str | None = None,
         query_weight: float = 1.0,
         max_side: int | None = None,
+        use_audio: bool = True,
+        use_transcript: bool = True,
         config: AllocatorConfig = AllocatorConfig(),
         notes: list[str] | None = None,
     ) -> Allocation:
+        """Choose ``budget`` frames. ``use_audio`` / ``use_transcript`` switch those signals off
+        (sound change points; subtitles for semantic change points and the query)."""
         if max_side is not None:
             small, mid, large = (min(x, max_side) for x in config.tiers)
             config = replace(config, tiers=(small, mid, large))
+        points = (self.audio_points if use_audio else []) + (
+            self.semantic_points if use_transcript else []
+        )
         return choose(
             self.t,
             self.novelty,
             budget,
             keyframe=self.key,
             hidden=self.hidden,
-            change_points=self.change_points,
-            transcript=self.transcript,
+            change_points=dedupe(points, config.merge_s),
+            transcript=self.transcript if use_transcript else None,
             source_long_side=self.long_side,
             query=query,
             query_weight=query_weight,

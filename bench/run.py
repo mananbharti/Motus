@@ -1,0 +1,298 @@
+"""Run frame selection methods against a VLM on a benchmark split, one JSONL row per answer.
+
+    python -m bench.run --task videomme --split dev --backend qwen3vl-2b \\
+        --methods uniform,keyframe,scene,mpdecimate,motus,motus-fast --budgets 8,16,32,64
+
+Rows go to bench/results/<name>/rows.jsonl; a rerun skips rows already there, so a run survives
+interruptions. ``--plan-only`` runs selection and frame extraction without a VLM (costs and token
+estimates only, rows in plans.jsonl). Conditions:
+  --subtitles none|sampled|full  subtitles in the prompt (lmms-eval's modes); selectors may read
+                                 subtitles only when the prompt has them
+  --match frames|tokens          every method gets N frames, or at most N x (tokens of one
+                                 DEFAULT_SIDE frame) visual tokens (needs a calibrated backend)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import platform
+import subprocess
+import sys
+import time
+from collections import defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
+from dataclasses import asdict
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import av
+
+from bench import costs, prompt
+from bench.methods import DEFAULT_SIDE, Method, Plan, Request, methods
+from bench.tasks import Question, load
+from bench.vlm import BACKENDS, Client, Server, model_files
+from motus import __version__
+from motus.frames import extract, fit
+from motus.probe import probe
+from motus.tokens import GridCost
+from motus.transcript import Transcript, read_subtitle_file
+
+log = logging.getLogger("bench.run")
+RESULTS = Path(__file__).resolve().parent / "results"
+KEY = ("qid", "method", "budget", "match", "subtitles")
+
+
+def _git() -> dict[str, Any]:
+    def git(*a: str) -> str:
+        return subprocess.run(
+            ["git", *a], capture_output=True, text=True, check=False
+        ).stdout.strip()
+
+    return {"commit": git("rev-parse", "HEAD"), "dirty": bool(git("status", "--porcelain"))}
+
+
+def _gpu() -> str | None:
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return out.stdout.strip() or None
+
+
+def _cpu() -> str:
+    try:
+        for line in Path("/proc/cpuinfo").read_text().splitlines():
+            if line.startswith("model name"):
+                return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return platform.processor()
+
+
+def _done(path: Path) -> set[tuple[Any, ...]]:
+    if not path.is_file():
+        return set()
+    keys = set()
+    for line in path.read_text().splitlines():
+        if line.strip():
+            row = json.loads(line)
+            keys.add(tuple(row[k] for k in KEY))
+    return keys
+
+
+@contextmanager
+def _backend(args: argparse.Namespace, out: Path) -> Iterator[Client | None]:
+    if args.plan_only:
+        yield None
+    elif args.server_url:
+        client = Client(args.server_url)
+        if not client.healthy():
+            raise SystemExit(f"no healthy server at {args.server_url}")
+        yield client
+    else:
+        with Server(BACKENDS[args.backend], args.models, out / "server.log") as server:
+            yield Client(server.url)
+
+
+class Frames:
+    """Frames extracted for the current video, shared by plans that ask for the same ones."""
+
+    def __init__(self, quality: int = 90) -> None:
+        self.quality = quality
+        self.video: Path | None = None
+        self.memo: dict[
+            tuple[tuple[float, int], ...], tuple[list[tuple[float, bytes, tuple[int, int]]], float]
+        ] = {}
+
+    def get(
+        self, path: Path, plan: Plan
+    ) -> tuple[list[tuple[float, bytes, tuple[int, int]]], float]:
+        if path != self.video:
+            self.video, self.memo = path, {}
+        if plan.frames not in self.memo:
+            start = time.perf_counter()
+            got = extract(path, list(plan.frames))
+            shots = [(f.t, f.encode("JPEG", self.quality), f.size) for f in got]
+            self.memo[plan.frames] = (shots, time.perf_counter() - start)
+        return self.memo[plan.frames]
+
+
+def _transcript(q: Question, cache: dict[Path, Transcript | None]) -> Transcript | None:
+    if q.subtitles is None:
+        return None
+    if q.subtitles not in cache:
+        cache.clear()
+        cache[q.subtitles] = read_subtitle_file(q.subtitles, source="dataset")
+    return cache[q.subtitles]
+
+
+def run(args: argparse.Namespace) -> Path:
+    loaded = load(args.task, args.split, args.data)
+    qs = loaded.questions
+    if args.videos:
+        keep = sorted({q.video for q in qs})[: args.videos]
+        qs = [q for q in qs if q.video in keep]
+    if not qs:
+        raise SystemExit(f"no {args.task}/{args.split} videos on disk yet")
+    name = args.name or f"{args.task}-{args.split}-{args.backend}-{args.subtitles}-{args.match}"
+    out = (args.out or RESULTS) / name
+    out.mkdir(parents=True, exist_ok=True)
+    rows_path = out / ("plans.jsonl" if args.plan_only else "rows.jsonl")
+    done = _done(rows_path)
+    model: GridCost | None = costs.load(args.backend)
+    if args.match == "tokens" and model is None:
+        raise SystemExit(
+            "--match tokens needs a calibrated token cost: "
+            f"python -m bench.costs --backend {args.backend}"
+        )
+    registry = methods(args.cache)
+    unknown = [m for m in args.methods if m not in registry]
+    if unknown:
+        raise SystemExit(f"unknown methods {unknown}; known: {sorted(registry)}")
+    chosen: list[Method] = [registry[m]() for m in args.methods]
+    meta = {
+        "args": {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
+        "questions": len(qs),
+        "videos": len({q.video for q in qs}),
+        "split_questions": loaded.total_questions,
+        "missing_videos": loaded.missing_videos,
+        "motus_version": __version__,
+        "git": _git(),
+        "python": sys.version.split()[0],
+        "pyav": av.__version__,
+        "ffmpeg": {k: ".".join(map(str, v)) for k, v in av.library_versions.items()},
+        "cpu": _cpu(),
+        "gpu": _gpu(),
+        "token_cost": asdict(model) if model else None,
+        "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    if not args.plan_only and not args.server_url:
+        meta["model_files"] = model_files(BACKENDS[args.backend], args.models)[2]
+    (out / "run.json").write_text(json.dumps(meta, indent=1) + "\n")
+    log.info(
+        "%d questions on %d videos (%d of the split's videos not on disk)",
+        len(qs),
+        meta["videos"],
+        len(loaded.missing_videos),
+    )
+
+    sizes: dict[Path, tuple[int, int]] = {}
+    transcripts: dict[Path, Transcript | None] = {}
+    frames = Frames()
+    score: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    with _backend(args, out) as client, rows_path.open("a") as sink:
+        for q in qs:
+            if q.path not in sizes:
+                v = probe(q.path).video
+                sizes = {q.path: (v.width, v.height)}
+            w, h = sizes[q.path]
+            tr = _transcript(q, transcripts) if args.subtitles != "none" else None
+            for method in chosen:
+                for budget in args.budgets:
+                    key = (q.qid, method.name, budget, args.match, args.subtitles)
+                    if key in done:
+                        continue
+                    cap = None
+                    if args.match == "tokens" and model is not None:
+                        cap = budget * model.tokens(*fit(w, h, DEFAULT_SIDE))
+                    req = Request(budget, args.subtitles != "none", cap, model)
+                    row: dict[str, Any] = dict(zip(KEY, key, strict=True))
+                    row |= {
+                        "task": q.task,
+                        "split": args.split,
+                        "video": q.video,
+                        "gold": q.answer,
+                        "meta": q.meta,
+                    }
+                    try:
+                        plan = method.plan(q, req)
+                        shots, extract_s = frames.get(q.path, plan)
+                    except Exception as e:  # a method failing on a video is a result, not a crash
+                        log.exception("%s failed on %s", method.name, q.video)
+                        row |= {"error": f"{type(e).__name__}: {e}", "correct": False}
+                        sink.write(json.dumps(row) + "\n")
+                        sink.flush()
+                        continue
+                    row |= {
+                        "frames": [[round(t, 3), side] for t, side in plan.frames],
+                        "sizes": [list(s) for _, _, s in shots],
+                        "visual_tokens": sum(model.tokens(*s) for _, _, s in shots)
+                        if model
+                        else None,
+                        "token_cap": cap,
+                        "prep_s": round(plan.prep_s, 4),
+                        "select_s": round(plan.select_s, 4),
+                        "extract_s": round(extract_s, 4),
+                        "notes": list(plan.notes),
+                    }
+                    if client is not None:
+                        times = [t for t, _, _ in shots]
+                        subs = prompt.subtitle_text(tr, times, args.subtitles)
+                        content = prompt.build(q, [(t, jpeg) for t, jpeg, _ in shots], subs)
+                        reply = client.chat(content, max_tokens=args.max_tokens)
+                        pred = prompt.parse_answer(reply.text, q.options)
+                        row |= {
+                            "reply": reply.text,
+                            "pred": pred,
+                            "correct": pred == q.answer,
+                            "prompt_tokens": reply.prompt_tokens,
+                            "completion_tokens": reply.completion_tokens,
+                            "prompt_ms": reply.prompt_ms,
+                            "predicted_ms": reply.predicted_ms,
+                            "vlm_s": round(reply.wall_s, 4),
+                        }
+                        s = score[f"{method.name}@{budget}"]
+                        s[0] += int(row["correct"])
+                        s[1] += 1
+                    sink.write(json.dumps(row) + "\n")
+                    sink.flush()
+            if client is not None:
+                log.info(
+                    "%s  %s",
+                    q.qid,
+                    "  ".join(f"{k} {a}/{n}" for k, (a, n) in sorted(score.items())),
+                )
+    meta["finished"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    (out / "run.json").write_text(json.dumps(meta, indent=1) + "\n")
+    return out
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(prog="python -m bench.run", description=__doc__.split("\n\n")[0])
+    p.add_argument("--task", choices=["videomme", "egoschema"], default="videomme")
+    p.add_argument("--split", choices=["dev", "test"], default="dev")
+    p.add_argument("--backend", choices=sorted(BACKENDS), default="qwen3vl-2b")
+    p.add_argument("--methods", type=lambda s: s.split(","), default=["uniform", "motus"])
+    p.add_argument("--budgets", type=lambda s: [int(x) for x in s.split(",")], default=[8, 16])
+    p.add_argument("--subtitles", choices=["none", "sampled", "full"], default="none")
+    p.add_argument("--match", choices=["frames", "tokens"], default="frames")
+    p.add_argument("--videos", type=int, help="only the first N videos (by id) on disk")
+    p.add_argument("--plan-only", action="store_true", help="selection and extraction only, no VLM")
+    p.add_argument(
+        "--server-url", help="use a running OpenAI-compatible server instead of starting one"
+    )
+    p.add_argument("--max-tokens", type=int, default=16, help="reply length cap")
+    p.add_argument("--name", help="results folder name (default from the condition)")
+    p.add_argument("--out", type=Path, help="results root (default bench/results)")
+    p.add_argument("--data", type=Path, default=Path("data"))
+    p.add_argument("--models", type=Path, default=Path("models"))
+    p.add_argument("--cache", type=Path, default=Path("bench/cache"))
+    args = p.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    with nullcontext():
+        out = run(args)
+    print(out)
+
+
+if __name__ == "__main__":
+    main()

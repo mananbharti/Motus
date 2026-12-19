@@ -25,3 +25,6 @@ dist/
 .vscode/
 .idea/
 .DS_Store
+
+# Benchmark caches (frames, per-video analyses)
+/bench/cache/

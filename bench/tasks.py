@@ -1,0 +1,110 @@
+"""Benchmark questions from the pinned annotations and the committed splits (bench/splits/).
+
+Video-MME: options come as "A. ..." and the answer as a letter; subtitles are the dataset's own
+SRT files (data/videomme/subtitles/**/<videoID>.srt). EgoSchema (the public-answer subset):
+options come as "A. ...", the answer as a 0-based index; no subtitles.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from bench.data import datasets
+
+LETTERS = "ABCDE"
+TASKS = ("videomme", "egoschema")
+
+
+@dataclass(frozen=True)
+class Question:
+    task: str
+    qid: str
+    video: str  # the dataset's video id
+    path: Path
+    question: str
+    options: tuple[str, ...]  # as shown to the model, each "A. ..."
+    answer: str  # gold letter
+    subtitles: Path | None = None
+    meta: dict[str, str] = field(default_factory=dict, compare=False, hash=False)
+
+    @property
+    def letters(self) -> str:
+        return LETTERS[: len(self.options)]
+
+
+@dataclass(frozen=True)
+class Loaded:
+    questions: list[Question]
+    missing_videos: list[str]  # in the split but not on disk (still downloading)
+    total_questions: int
+
+
+def _split_ids(task: str, split: str) -> list[str]:
+    ids: list[str] = json.loads((datasets.SPLITS_DIR / f"{task}_v1.json").read_text())[split]
+    return ids
+
+
+def _videos(root: Path, task: str) -> dict[str, Path]:
+    folder = root / task / "videos"
+    found = sorted(folder.glob("*.mp4")) + sorted(folder.glob("*.mkv")) if folder.is_dir() else []
+    return {p.stem: p for p in found}
+
+
+def load(task: str, split: str, root: Path = Path("data")) -> Loaded:
+    """Questions of ``task``/``split`` whose video is on disk, grouped by video."""
+    import pandas as pd
+
+    if task not in TASKS:
+        raise ValueError(f"unknown task {task!r}; expected one of {TASKS}")
+    wanted = set(_split_ids(task, split))
+    df = pd.read_parquet(root / task / "annotations.parquet")
+    videos = _videos(root, task)
+    rows: list[Question] = []
+    if task == "videomme":
+        subs = {p.stem: p for p in (root / task / "subtitles").rglob("*.srt")}
+        df = df[df.videoID.isin(wanted)]
+        for r in df.itertuples(index=False):
+            if r.videoID not in videos:
+                continue
+            rows.append(
+                Question(
+                    task=task,
+                    qid=str(r.question_id),
+                    video=str(r.videoID),
+                    path=videos[r.videoID],
+                    question=str(r.question),
+                    options=tuple(str(o) for o in r.options),
+                    answer=str(r.answer).strip().upper(),
+                    subtitles=subs.get(r.videoID),
+                    meta={
+                        "duration": str(r.duration),
+                        "domain": str(r.domain),
+                        "task_type": str(r.task_type),
+                    },
+                )
+            )
+        present = set(df.videoID) & set(videos)
+        missing = sorted(set(df.videoID) - present)
+        total = len(df)
+    else:
+        df = df[df.video_idx.isin(wanted)]
+        for r in df.itertuples(index=False):
+            if r.video_idx not in videos:
+                continue
+            rows.append(
+                Question(
+                    task=task,
+                    qid=str(r.question_idx),
+                    video=str(r.video_idx),
+                    path=videos[r.video_idx],
+                    question=str(r.question),
+                    options=tuple(str(o) for o in r.option),
+                    answer=LETTERS[int(r.answer)],
+                )
+            )
+        missing = sorted(set(df.video_idx) - set(videos))
+        total = len(df)
+    rows.sort(key=lambda q: (q.video, q.qid))
+    return Loaded(rows, missing, total)

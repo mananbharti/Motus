@@ -6,6 +6,7 @@ import json
 import logging
 import urllib.request
 from pathlib import Path
+from typing import Any, cast
 
 from bench.data.remote import USER_AGENT, download
 
@@ -52,10 +53,12 @@ def resolve_lock(keys: list[str] | None = None) -> dict[str, list[dict[str, obje
         files = MODELS[key]
         entries = []
         for repo, name in files:
-            info = _api(f"https://huggingface.co/api/models/{repo}")
-            rev = info["sha"]  # type: ignore[index]
-            tree = _api(f"https://huggingface.co/api/models/{repo}/tree/{rev}")
-            meta = next(x for x in tree if x["path"] == name)  # type: ignore[union-attr]
+            info = cast(dict[str, Any], _api(f"https://huggingface.co/api/models/{repo}"))
+            rev = info["sha"]
+            tree = cast(
+                list[dict[str, Any]], _api(f"https://huggingface.co/api/models/{repo}/tree/{rev}")
+            )
+            meta = next(x for x in tree if x["path"] == name)
             entries.append(
                 {
                     "repo": repo,

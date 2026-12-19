@@ -1,0 +1,329 @@
+"""Frame selection methods under comparison.
+
+Each method turns a question and a frame budget into ``(time, long side)`` pairs. The runner then
+sends every method's frames through the same decoder, resize, JPEG encoder and prompt, so only
+*which* frames and *how large* differ. Work done once per video (an index, a full-decode scan)
+is cached on disk together with the time it took, so its cost is measured once and reported
+with every question about that video.
+
+Baselines (master doc 6.1):
+  uniform     N frames at the centres of N equal slices of the video
+  fps1        1 frame per second (mid-second), thinned evenly to N
+  keyframe    the codec's keyframes (I/IDR), thinned evenly to N or topped up in the widest gaps
+  scene       FFmpeg's scene score, select='gt(scene,0.3)', the cut frames plus the first frame
+  mpdecimate  FFmpeg's mpdecimate rule (drop near-duplicates of the last kept frame),
+              reimplemented: the PyAV build has no mpdecimate filter
+All baselines send frames at DEFAULT_SIDE on the longer side.
+MOTUS: ``motus`` (motion vectors where the codec has them), ``motus-fast`` (packets only), and
+ablations that switch off audio, the transcript, the query or the resolution tiers.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import math
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+
+import av
+import av.filter
+import numpy as np
+
+from bench.tasks import Question
+from motus.allocator import AllocatorConfig
+from motus.index import VideoIndex, index_video, video_id
+from motus.packets import read_tier0
+from motus.probe import probe
+from motus.tokens import GridCost, fit_tokens
+
+DEFAULT_SIDE = 448  # MOTUS's middle tier
+SCAN_VERSION = 1  # bump to invalidate cached per-video scans
+
+
+@dataclass(frozen=True)
+class Request:
+    budget: int  # frames
+    subtitles: bool  # the condition puts subtitles in the prompt, so selectors may read them
+    token_cap: int | None = None  # matched-token runs: most visual tokens a method may spend
+    model: GridCost | None = None  # the VLM's token cost, for methods that budget tokens
+
+
+@dataclass(frozen=True)
+class Plan:
+    frames: tuple[tuple[float, int], ...]  # (time s, long side px), in time order
+    prep_s: float  # one-off work on this video (measured when first done; cached after)
+    select_s: float  # this question's own selection work
+    notes: tuple[str, ...] = ()
+
+
+def spread(candidates: list[float], n: int, duration: float) -> list[float]:
+    """``n`` times from sorted ``candidates``: thinned evenly by index when there are more, else
+    all of them plus midpoints of the widest gaps (the video's ends count as gap edges)."""
+    cand = sorted(set(candidates))
+    if len(cand) >= n:
+        idx = np.floor(np.linspace(0, len(cand) - 1, n) + 0.5).astype(int)
+        return [cand[i] for i in idx]
+    out = list(cand)
+    while len(out) < n:
+        edges = [0.0, *out, max(duration, out[-1] if out else 0.0)]
+        gaps = [(b - a, a, b) for a, b in itertools.pairwise(edges)]
+        width, a, b = max(gaps)
+        if width <= 0:
+            break
+        out = sorted([*out, (a + b) / 2])
+    return out
+
+
+def _duration(path: Path) -> float:
+    info = probe(path)
+    return float(info.video.duration_s or info.duration_s)
+
+
+class Method:
+    name = "method"
+
+    def plan(self, q: Question, req: Request) -> Plan:
+        raise NotImplementedError
+
+
+class Uniform(Method):
+    name = "uniform"
+
+    def plan(self, q: Question, req: Request) -> Plan:
+        start = time.perf_counter()
+        d = _duration(q.path)
+        n = req.budget
+        times = [(k + 0.5) * d / n for k in range(n)]
+        return Plan(tuple((t, DEFAULT_SIDE) for t in times), 0.0, time.perf_counter() - start)
+
+
+class Fps(Method):
+    name = "fps1"
+
+    def plan(self, q: Question, req: Request) -> Plan:
+        start = time.perf_counter()
+        d = _duration(q.path)
+        grid = [k + 0.5 for k in range(max(1, math.floor(d)))]
+        times = spread(grid, req.budget, d) if len(grid) >= req.budget else grid
+        return Plan(tuple((t, DEFAULT_SIDE) for t in times), 0.0, time.perf_counter() - start)
+
+
+class Scanned(Method):
+    """A baseline whose per-video work is a scan, cached on disk with its measured time."""
+
+    def __init__(self, cache: Path) -> None:
+        self.cache = cache / self.name
+
+    def scan(self, path: Path) -> list[float]:
+        raise NotImplementedError
+
+    def scanned(self, q: Question) -> tuple[list[float], float, float]:
+        """Candidate times, scan seconds and duration for ``q``'s video."""
+        f = self.cache / f"{video_id(q.path)}.json"
+        if f.is_file():
+            d = json.loads(f.read_text())
+            if d.get("version") == SCAN_VERSION:
+                return list(d["times"]), float(d["seconds"]), float(d["duration"])
+        start = time.perf_counter()
+        times = self.scan(q.path)
+        seconds = time.perf_counter() - start
+        duration = _duration(q.path)
+        self.cache.mkdir(parents=True, exist_ok=True)
+        body = {
+            "version": SCAN_VERSION,
+            "video": q.video,
+            "times": [round(t, 4) for t in times],
+            "seconds": seconds,
+            "duration": duration,
+        }
+        f.write_text(json.dumps(body) + "\n")
+        return times, seconds, duration
+
+    def plan(self, q: Question, req: Request) -> Plan:
+        times, seconds, duration = self.scanned(q)
+        start = time.perf_counter()
+        picked = spread(times, req.budget, duration)
+        notes = (f"{len(times)} candidates",)
+        frames = tuple((t, DEFAULT_SIDE) for t in picked)
+        return Plan(frames, seconds, time.perf_counter() - start, notes)
+
+
+class Keyframes(Scanned):
+    name = "keyframe"
+
+    def scan(self, path: Path) -> list[float]:
+        v = read_tier0(path, audio=False).video
+        return [float(t) for t in v.t[v.key]]
+
+
+def _origin(container: Any) -> float:
+    return container.start_time / 1e6 if container.start_time is not None else 0.0
+
+
+class Scene(Scanned):
+    """FFmpeg's scene score through its own ``select`` filter, as ``-vf "select='gt(scene,0.3)'"``
+    is used on the command line; the first frame is always a candidate."""
+
+    name = "scene"
+    threshold = 0.3
+
+    def scan(self, path: Path) -> list[float]:
+        out: list[float] = []
+        with av.open(str(path)) as c:
+            vs = c.streams.video[0]
+            vs.codec_context.thread_type = "AUTO"
+            origin = _origin(c)
+            graph = av.filter.Graph()
+            src = graph.add_buffer(template=vs)
+            sel = graph.add("select", expr=f"gt(scene,{self.threshold})")
+            sink = graph.add("buffersink")
+            src.link_to(sel)
+            sel.link_to(sink)
+            graph.configure()
+            first = True
+
+            def drain() -> None:
+                while True:
+                    try:
+                        f = sink.pull()
+                    except (av.error.BlockingIOError, av.error.EOFError):
+                        return
+                    if f.pts is not None:
+                        out.append(float(f.pts * f.time_base) - origin)
+
+            for frame in c.decode(vs):
+                if first and frame.pts is not None:
+                    out.append(float(frame.pts * frame.time_base) - origin)
+                    first = False
+                src.push(frame)
+                drain()
+            src.push(None)
+            drain()
+        return sorted(set(out))
+
+
+HI, LO, FRAC = 64 * 12, 64 * 5, 0.33  # mpdecimate defaults
+
+
+def _plane(frame: Any, i: int) -> np.ndarray:
+    p = frame.planes[i]
+    a = np.frombuffer(p, np.uint8).reshape(-1, p.line_size)
+    return a[: p.height, : p.width]
+
+
+def differs(cur: np.ndarray, ref: np.ndarray) -> bool:
+    """FFmpeg vf_mpdecimate ``diff_planes``: 8x8 SADs on a 4-pixel grid (x from 8); the planes
+    differ if any SAD exceeds ``hi`` or more than ``frac`` of (w/16)*(h/16) exceed ``lo``."""
+    h, w = cur.shape
+    h4, w4 = h // 4, w // 4
+    if h4 < 2 or w4 < 4:
+        return False
+    d = np.abs(cur[: h4 * 4, : w4 * 4].astype(np.int16) - ref[: h4 * 4, : w4 * 4].astype(np.int16))
+    b = d.reshape(h4, 4, w4, 4).sum(axis=(1, 3), dtype=np.int32)
+    sad = b[:-1, :-1] + b[1:, :-1] + b[:-1, 1:] + b[1:, 1:]
+    sad = sad[:, 2:]
+    if (sad > HI).any():
+        return True
+    return int((sad > LO).sum()) > int((w // 16) * (h // 16) * FRAC)
+
+
+class Mpdecimate(Scanned):
+    name = "mpdecimate"
+
+    def scan(self, path: Path) -> list[float]:
+        kept: list[float] = []
+        ref: list[np.ndarray] | None = None
+        with av.open(str(path)) as c:
+            vs = c.streams.video[0]
+            vs.codec_context.thread_type = "AUTO"
+            origin = _origin(c)
+            for frame in c.decode(vs):
+                if frame.pts is None:
+                    continue
+                if frame.format.name not in ("yuv420p", "yuvj420p"):
+                    frame = frame.reformat(format="yuv420p")
+                planes = [_plane(frame, i) for i in range(3)]
+                if ref is not None and not any(
+                    differs(p, r) for p, r in zip(planes, ref, strict=True)
+                ):
+                    continue  # a near-duplicate of the last kept frame
+                ref = [p.copy() for p in planes]
+                kept.append(float(frame.pts * frame.time_base) - origin)
+        return kept
+
+
+class Motus(Method):
+    """MOTUS through its own index, built once per video in a cache of its own per variant."""
+
+    def __init__(
+        self,
+        name: str,
+        cache: Path,
+        *,
+        detail: str = "full",
+        audio: bool = True,
+        transcript: bool = True,
+        query: bool = True,
+        tiers: tuple[int, int, int] | None = None,
+    ) -> None:
+        self.name = name
+        self.cache = cache / f"motus-{detail}"
+        self.detail = detail
+        self.audio, self.transcript, self.query = audio, transcript, query
+        self.config = (
+            AllocatorConfig() if tiers is None else replace(AllocatorConfig(), tiers=tiers)
+        )
+        self._index: dict[Path, VideoIndex] = {}
+
+    def index(self, q: Question) -> VideoIndex:
+        ix = self._index.get(q.path)
+        if ix is None:
+            ix = index_video(q.path, detail=self.detail, cache=self.cache, subtitles=q.subtitles)  # type: ignore[arg-type]
+            self._index = {q.path: ix}  # one video at a time: questions arrive grouped
+        return ix
+
+    def plan(self, q: Question, req: Request) -> Plan:
+        ix = self.index(q)
+        start = time.perf_counter()
+        use_text = self.transcript and req.subtitles
+        query = None
+        if self.query and use_text:
+            query = q.question + "\n" + "\n".join(q.options)
+        notes: list[str] = []
+        alloc = ix.allocate(
+            req.budget,
+            query=query,
+            use_audio=self.audio,
+            use_transcript=use_text,
+            config=self.config,
+            notes=notes,
+        )
+        frames = alloc.frames
+        if req.token_cap is not None and req.model is not None:
+            long_side = max(ix.size)
+            ladder = [min(t, long_side) for t in self.config.tiers]
+            frames = fit_tokens(frames, req.token_cap, req.model.tier_cost(*ix.size), ladder)
+        prep = float(ix.meta["timings_s"].get("index", 0.0))
+        plan = tuple((f.t, f.tier) for f in frames)
+        return Plan(plan, prep, time.perf_counter() - start, tuple(notes))
+
+
+def methods(cache: Path) -> dict[str, Callable[[], Method]]:
+    """Every method the runner knows, by name."""
+    return {
+        "uniform": Uniform,
+        "fps1": Fps,
+        "keyframe": lambda: Keyframes(cache),
+        "scene": lambda: Scene(cache),
+        "mpdecimate": lambda: Mpdecimate(cache),
+        "motus": lambda: Motus("motus", cache),
+        "motus-fast": lambda: Motus("motus-fast", cache, detail="fast"),
+        "motus-noaudio": lambda: Motus("motus-noaudio", cache, audio=False),
+        "motus-noquery": lambda: Motus("motus-noquery", cache, query=False),
+        "motus-notext": lambda: Motus("motus-notext", cache, transcript=False),
+        "motus-flat": lambda: Motus("motus-flat", cache, tiers=(448, 448, 448)),
+    }

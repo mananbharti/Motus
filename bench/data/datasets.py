@@ -13,6 +13,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -53,7 +54,7 @@ EGOSCHEMA = Dataset(
 )
 
 
-def load_annotations(ds: Dataset, root: Path):  # -> pandas.DataFrame
+def load_annotations(ds: Dataset, root: Path) -> Any:  # a pandas DataFrame
     import pandas as pd
 
     path = root / ds.name / "annotations.parquet"
@@ -61,7 +62,7 @@ def load_annotations(ds: Dataset, root: Path):  # -> pandas.DataFrame
     return pd.read_parquet(path)
 
 
-def select_videomme(df, per_duration: int = 100, seed: int = 0) -> list[str]:
+def select_videomme(df: Any, per_duration: int = 100, seed: int = 0) -> list[str]:
     """Stratified by duration, then proportionally by domain within each duration bucket."""
     vids = df.drop_duplicates("videoID")[["videoID", "duration", "domain"]]
     rng = np.random.default_rng(seed)

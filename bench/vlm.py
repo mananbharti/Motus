@@ -1,0 +1,201 @@
+"""Local VLMs through llama.cpp's ``llama-server`` (OpenAI-compatible chat API, mtmd images).
+
+``Server`` starts the binary on a free local port with a model and its vision projector from
+``models/<key>/`` (pinned in bench/models.lock.json), waits for /health, and stops it on exit;
+it never touches a server it did not start. ``Client`` talks to any compatible endpoint, so a
+server started by hand works too (``--server-url``).
+
+Binary: ``$MOTUS_LLAMA_SERVER``, else ``llama-server`` on PATH, else the CUDA build bundled with
+Ollama under /usr/local/lib/ollama (its libraries are put on LD_LIBRARY_PATH for the child only).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+LOCK = Path(__file__).resolve().parent / "models.lock.json"
+OLLAMA_LIB = Path("/usr/local/lib/ollama")
+
+
+@dataclass(frozen=True)
+class Backend:
+    key: str  # entry in models.lock.json and folder under models/
+    ctx: int  # context length; frames x tokens per frame must fit
+    args: tuple[str, ...] = ()
+
+
+BACKENDS = {
+    "qwen3vl-2b": Backend("qwen3vl-2b", ctx=40960),
+    "qwen3vl-8b": Backend(
+        "qwen3vl-8b", ctx=24576, args=("--cache-type-k", "q8_0", "--cache-type-v", "q8_0")
+    ),
+}
+
+
+@dataclass(frozen=True)
+class Reply:
+    text: str
+    prompt_tokens: int
+    completion_tokens: int
+    prompt_ms: float | None  # server-side prompt processing, images included
+    predicted_ms: float | None
+    wall_s: float
+
+
+class Client:
+    def __init__(self, base_url: str, timeout_s: float = 1800.0) -> None:
+        self.base = base_url.rstrip("/")
+        self.timeout = timeout_s
+
+    def healthy(self) -> bool:
+        try:
+            with urllib.request.urlopen(self.base + "/health", timeout=5) as r:
+                return bool(r.status == 200)
+        except (OSError, urllib.error.URLError):
+            return False
+
+    def chat(self, content: list[Any], *, max_tokens: int = 16, seed: int = 0) -> Reply:
+        body = {
+            "messages": [{"role": "user", "content": content}],
+            "temperature": 0.0,
+            "top_k": 1,
+            "max_tokens": max_tokens,
+            "seed": seed,
+            "cache_prompt": False,  # every question pays for its own prompt
+            "stream": False,
+        }
+        req = urllib.request.Request(
+            self.base + "/v1/chat/completions",
+            data=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        start = time.perf_counter()
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                out = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode(errors="replace")[:500]
+            raise RuntimeError(f"VLM server error {e.code}: {detail}") from e
+        wall = time.perf_counter() - start
+        usage = out.get("usage", {})
+        timings = out.get("timings", {})
+        return Reply(
+            text=str(out["choices"][0]["message"].get("content") or ""),
+            prompt_tokens=int(usage.get("prompt_tokens", 0)),
+            completion_tokens=int(usage.get("completion_tokens", 0)),
+            prompt_ms=timings.get("prompt_ms"),
+            predicted_ms=timings.get("predicted_ms"),
+            wall_s=wall,
+        )
+
+
+def _binary() -> tuple[str, dict[str, str]]:
+    env = dict(os.environ)
+    if exe := os.environ.get("MOTUS_LLAMA_SERVER"):
+        return exe, env
+    if exe := shutil.which("llama-server"):
+        return exe, env
+    bundled = OLLAMA_LIB / "llama-server"
+    if bundled.is_file():
+        cuda = sorted(OLLAMA_LIB.glob("cuda_v*"), reverse=True)
+        libs = [str(OLLAMA_LIB), *(str(c) for c in cuda[:1])]
+        env["LD_LIBRARY_PATH"] = ":".join([*libs, env.get("LD_LIBRARY_PATH", "")]).rstrip(":")
+        if cuda and (cuda[0] / "libggml-cuda.so").is_file():
+            env["GGML_BACKEND_PATH"] = str(cuda[0] / "libggml-cuda.so")
+        return str(bundled), env
+    raise FileNotFoundError(
+        "no llama-server found: set MOTUS_LLAMA_SERVER, put llama-server on PATH, or pass "
+        "--server-url for a running server"
+    )
+
+
+def model_files(backend: Backend, models: Path) -> tuple[Path, Path, list[dict[str, Any]]]:
+    """The language model, its projector and their lock entries; raises if not downloaded."""
+    lock = json.loads(LOCK.read_text()) if LOCK.is_file() else {}
+    entries: list[dict[str, Any]] = lock.get(backend.key, [])
+    if not entries:
+        raise FileNotFoundError(f"{backend.key} is not in {LOCK.name}: fetch it first")
+    paths = {e["file"]: models / backend.key / e["file"] for e in entries}
+    absent = [str(p) for p in paths.values() if not p.is_file()]
+    if absent:
+        raise FileNotFoundError(f"{backend.key} not downloaded yet: {absent}")
+    proj = next(p for n, p in paths.items() if n.lower().startswith("mmproj"))
+    lm = next(p for n, p in paths.items() if not n.lower().startswith("mmproj"))
+    return lm, proj, entries
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+@dataclass
+class Server:
+    backend: Backend
+    models: Path
+    log: Path
+    extra: tuple[str, ...] = ()
+    gpu_layers: int = 99
+    port: int = field(default_factory=_free_port)
+    _proc: subprocess.Popen[bytes] | None = None
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def command(self) -> tuple[list[str], dict[str, str]]:
+        lm, proj, _ = model_files(self.backend, self.models)
+        exe, env = _binary()
+        cmd = [
+            exe,
+            "--model", str(lm),
+            "--mmproj", str(proj),
+            "--host", "127.0.0.1",
+            "--port", str(self.port),
+            "--ctx-size", str(self.backend.ctx),
+            "--gpu-layers", str(self.gpu_layers),
+            "--parallel", "1",
+            "--temp", "0",
+            *self.backend.args,
+            *self.extra,
+        ]  # fmt: skip
+        return cmd, env
+
+    def __enter__(self) -> Server:
+        cmd, env = self.command()
+        self.log.parent.mkdir(parents=True, exist_ok=True)
+        logf = self.log.open("ab")
+        self._proc = subprocess.Popen(cmd, env=env, stdout=logf, stderr=subprocess.STDOUT)
+        client = Client(self.url)
+        deadline = time.monotonic() + 600
+        while time.monotonic() < deadline:
+            if self._proc.poll() is not None:
+                raise RuntimeError(
+                    f"llama-server exited with {self._proc.returncode}; see {self.log}"
+                )
+            if client.healthy():
+                return self
+            time.sleep(1.0)
+        self.__exit__(None, None, None)
+        raise TimeoutError(f"llama-server not ready after 600 s; see {self.log}")
+
+    def __exit__(self, *exc: object) -> None:
+        if self._proc is not None and self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                self._proc.wait()
+        self._proc = None

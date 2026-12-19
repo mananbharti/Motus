@@ -52,7 +52,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body if cut is None else body[:cut])
+        try:
+            self.wfile.write(body if cut is None else body[:cut])
+        except ConnectionResetError:
+            pass  # the client gave up on a body cut short on purpose
 
 
 @pytest.fixture

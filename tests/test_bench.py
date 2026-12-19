@@ -1,0 +1,314 @@
+"""Benchmark harness: baselines on clips with known structure, prompt, scoring, and a full run
+against a stand-in OpenAI-compatible server (the CI smoke test for bench.run)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import threading
+from collections.abc import Callable, Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, ClassVar
+
+import pytest
+
+from bench import costs, prompt, run, score
+from bench.methods import (
+    DEFAULT_SIDE,
+    Fps,
+    Keyframes,
+    Motus,
+    Mpdecimate,
+    Request,
+    Scene,
+    Uniform,
+    spread,
+)
+from bench.tasks import Question
+from motus.allocator import Frame
+from motus.tokens import GridCost, fit_tokens
+from motus.transcript import Cue, Transcript
+from tests.synth import BURST_S, CUTS_S
+
+Clip = Callable[[str], Path]
+
+
+def question(path: Path, subtitles: Path | None = None) -> Question:
+    return Question(
+        task="videomme",
+        qid="v1-1",
+        video="v1",
+        path=path,
+        question="What appears after the second cut?",
+        options=("A. A square.", "B. A circle.", "C. Nothing.", "D. Text."),
+        answer="A",
+        subtitles=subtitles,
+    )
+
+
+def test_spread_thins_evenly_and_fills_the_widest_gaps() -> None:
+    assert spread([0.0, 1.0, 2.0, 3.0, 4.0], 3, 5.0) == [0.0, 2.0, 4.0]
+    assert spread([0.0, 1.0, 2.0, 3.0], 4, 4.0) == [0.0, 1.0, 2.0, 3.0]
+    assert spread([0.0], 3, 8.0) == [0.0, 4.0, 6.0]  # gap 0-8 split at 4, then 4-8 at 6
+    assert spread([], 2, 4.0) == [2.0, 3.0]
+
+
+def test_baselines_on_a_clip_with_known_cuts(clip: Clip, tmp_path: Path) -> None:
+    q = question(clip("h264_mp4"))
+    req = Request(budget=4, subtitles=False)
+    uni = Uniform().plan(q, req)
+    assert [t for t, _ in uni.frames] == pytest.approx([1.0, 3.0, 5.0, 7.0])
+    assert {side for _, side in uni.frames} == {DEFAULT_SIDE}
+    assert len(Fps().plan(q, req).frames) == 4
+
+    keys, _, _ = Keyframes(tmp_path).scanned(q)
+    assert keys == pytest.approx([0.0, 2.0, 4.0, 6.0])  # fixed 2 s GOP
+
+    cuts, seconds, duration = Scene(tmp_path).scanned(q)
+    # FFmpeg's score is min(mafd, |mafd - previous mafd|): the cut out of the still shot counts,
+    # the cut at the end of the pan does not (the pan's own frame differences mask it)
+    assert cuts == pytest.approx([0.0, CUTS_S[0]], abs=0.05)
+    assert seconds > 0 and duration == pytest.approx(8.0, abs=0.1)
+    again = Scene(tmp_path).plan(q, req)  # cached: same answer, same measured cost
+    assert again.prep_s == seconds and len(again.frames) == 4
+
+    kept, _, _ = Mpdecimate(tmp_path).scanned(q)
+    fps = 24
+    static = [t for t in kept if 0.01 < t < CUTS_S[0] - 0.01 or CUTS_S[1] + 0.05 < t < BURST_S[0]]
+    assert static == []  # still frames are near-duplicates of the last kept one
+    panning = [t for t in kept if CUTS_S[0] <= t < CUTS_S[1]]
+    assert len(panning) == int((CUTS_S[1] - CUTS_S[0]) * fps)  # every panned frame differs
+    assert any(BURST_S[0] <= t < BURST_S[1] for t in kept)
+
+
+def test_motus_plans_and_fits_a_token_cap(clip: Clip, tmp_path: Path) -> None:
+    q = question(clip("h264_mp4"))
+    m = Motus("motus", tmp_path)
+    plan = m.plan(q, Request(budget=6, subtitles=False))
+    assert len(plan.frames) == 6 and plan.prep_s > 0
+    model = GridCost("test", cell=32, min_tokens=4, max_tokens=4096, extra=2)
+    one = model.tokens(320, 180)  # the clip is smaller than every tier above 320
+    capped = m.plan(q, Request(budget=6, subtitles=False, token_cap=3 * one, model=model))
+    assert sum(model.tokens(*_fit(side)) for _, side in capped.frames) <= 3 * one
+
+
+def _fit(side: int) -> tuple[int, int]:
+    from motus.frames import fit
+
+    return fit(320, 180, side)
+
+
+def test_grid_cost_and_fit_tokens() -> None:
+    g = GridCost("g", cell=32, min_tokens=4, max_tokens=1024, extra=2)
+    assert g.size(448, 252) == (448, 256) and g.tokens(448, 252) == 14 * 8 + 2
+    assert g.size(64, 36) == (96, 64)  # scaled up to at least 4 cells
+    w, h = g.size(4000, 4000)
+    assert (w // 32) * (h // 32) <= 1024
+    frames = [
+        Frame(t=0.0, index=0, tier=896, novelty=3.0, segment=0),
+        Frame(t=1.0, index=1, tier=896, novelty=1.0, segment=0),
+        Frame(t=2.0, index=2, tier=448, novelty=0.5, segment=1),
+    ]
+    cost = g.tier_cost(1280, 720)
+    total = sum(cost(f.tier) for f in frames)
+    fitted = fit_tokens(frames, total - 1, cost, (224, 448, 896))
+    assert [f.tier for f in fitted] == [896, 448, 448]  # the less novel 896 frame steps down
+    tiny = fit_tokens(frames, cost(224) * 2, cost, (224, 448, 896))
+    assert [f.t for f in tiny] == [0.0, 1.0] and {f.tier for f in tiny} == {224}
+
+
+def test_fit_grid_recovers_a_known_model() -> None:
+    truth = GridCost("q", cell=32, min_tokens=8, max_tokens=1024, extra=2)
+    measured = [(w, h, truth.tokens(w, h)) for w, h in costs.SIZES]
+    grid, err = costs.fit_grid("q", measured)
+    assert err == 0 and all(grid.tokens(w, h) == n for w, h, n in measured)
+
+
+def test_prompt_layout_and_subtitles() -> None:
+    q = question(Path("v.mp4"))
+    tr = Transcript(
+        (Cue(0.0, 2.0, "intro words"), Cue(2.0, 4.0, "middle words"), Cue(6.0, 8.0, "late words")),
+        source="dataset",
+        origin="v.srt",
+    )
+    sub = prompt.subtitle_text(tr, [1.0, 6.5], "sampled")
+    assert sub == prompt.SUBTITLE_HEADER + "intro words\nlate words"
+    assert prompt.subtitle_text(tr, [1.0], "full") == prompt.SUBTITLE_HEADER + (
+        "intro words\nmiddle words\nlate words"
+    )
+    assert prompt.subtitle_text(None, [1.0], "sampled") == prompt.SUBTITLE_HEADER + (
+        "No subtitles available"
+    )
+    assert prompt.subtitle_text(tr, [1.0], "none") is None
+    parts = prompt.build(q, [(1.0, b"jpg1"), (6.5, b"jpg2")], sub)
+    assert [p["type"] for p in parts] == ["text", "image_url", "text", "image_url", "text"]
+    assert parts[0]["text"] == "<1.0 seconds>" and parts[2]["text"] == "<6.5 seconds>"
+    tail = parts[-1]["text"]
+    assert tail.startswith(prompt.SUBTITLE_HEADER) and tail.endswith(prompt.INSTRUCTION)
+    assert "Question: What appears after the second cut?\nOptions:\nA. A square." in tail
+
+
+@pytest.mark.parametrize(
+    ("reply", "letter"),
+    [
+        ("A", "A"),
+        ("B.", "B"),
+        ("(C)", "C"),
+        ("D. Text.", "D"),
+        ("The answer is B", "B"),
+        ("Answer: C", "C"),
+        ("B. A circle.", "B"),  # its own option text, which starts with "A"
+        ("A circle", "B"),  # only the option text
+        ("I think it is A because the square appears", "A"),
+        ("A or B", None),
+        ("B. A square.", None),  # letter and text disagree
+        ("none of them", None),
+        ("E", None),  # only four options
+    ],
+)
+def test_parse_answer(reply: str, letter: str | None) -> None:
+    options = ("A. A square.", "B. A circle.", "C. Nothing.", "D. Text.")
+    assert prompt.parse_answer(reply, options) == letter
+
+
+def test_parse_answer_egoschema_names() -> None:
+    options = ("A. C is cooking.", "B. C is doing laundry.", "C. C cleans.", "D. C sleeps.")
+    assert prompt.parse_answer("C is cooking.", options) == "A"  # "C" is the camera wearer
+    assert prompt.parse_answer("C", options) == "C"
+
+
+def test_mcnemar_and_cluster_ci() -> None:
+    assert score.mcnemar(0, 5) == pytest.approx(0.0625)
+    assert score.mcnemar(3, 3) == 1.0
+    assert score.mcnemar(0, 0) == 1.0
+    assert score.cluster_ci({"a": [1.0, 1.0], "b": [1.0]}) == (1.0, 1.0)
+    lo, hi = score.cluster_ci({str(i): [float(i % 2)] for i in range(40)})
+    assert lo < 0.5 < hi
+
+
+class FakeVLM(BaseHTTPRequestHandler):
+    seen: ClassVar[list[dict[str, Any]]] = []
+
+    def log_message(self, *args: Any) -> None:
+        pass
+
+    def _send(self, body: dict[str, Any]) -> None:
+        data = json.dumps(body).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self) -> None:
+        self._send({"status": "ok"})
+
+    def do_POST(self) -> None:
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        FakeVLM.seen.append(body)
+        parts = body["messages"][0]["content"]
+        images = sum(p["type"] == "image_url" for p in parts)
+        self._send(
+            {
+                "choices": [{"message": {"content": "A" if images % 2 == 0 else "B"}}],
+                "usage": {"prompt_tokens": 40 + 30 * images, "completion_tokens": 1},
+                "timings": {"prompt_ms": 5.0, "predicted_ms": 1.0},
+            }
+        )
+
+
+@pytest.fixture
+def fake_vlm() -> Iterator[str]:
+    FakeVLM.seen = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), FakeVLM)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+
+
+SRT = """1
+00:00:00,000 --> 00:00:04,000
+<font color="white" size=".72c">a texture on the left</font>
+
+2
+00:00:05,000 --> 00:00:08,000
+<font color="white" size=".72c">now watch the square</font>
+"""
+
+
+def test_run_end_to_end(
+    clip: Clip, tmp_path: Path, fake_vlm: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pd = pytest.importorskip("pandas")
+    data = tmp_path / "data"
+    (data / "videomme" / "videos").mkdir(parents=True)
+    (data / "videomme" / "subtitles" / "subtitle").mkdir(parents=True)
+    shutil.copy(clip("h264_mp4"), data / "videomme" / "videos" / "v1.mp4")
+    (data / "videomme" / "subtitles" / "subtitle" / "v1.srt").write_text(SRT)
+    pd.DataFrame(
+        {
+            "video_id": ["001", "001"],
+            "duration": ["short", "short"],
+            "domain": ["Knowledge", "Knowledge"],
+            "sub_category": ["x", "x"],
+            "url": ["", ""],
+            "videoID": ["v1", "v1"],
+            "question_id": ["001-1", "001-2"],
+            "task_type": ["Counting Problem", "Object Recognition"],
+            "question": ["How many cuts?", "What moves?"],
+            "options": [["A. 2.", "B. 3.", "C. 1.", "D. 0."]] * 2,
+            "answer": ["A", "B"],
+        }
+    ).to_parquet(data / "videomme" / "annotations.parquet")
+    splits = tmp_path / "splits"
+    splits.mkdir()
+    (splits / "videomme_v1.json").write_text(json.dumps({"dev": ["v1", "absent"], "test": []}))
+    frame = pd.read_parquet(data / "videomme" / "annotations.parquet")
+    extra = frame.iloc[:1].assign(videoID="absent", question_id="002-1")
+    pd.concat([frame, extra]).to_parquet(data / "videomme" / "annotations.parquet")
+    monkeypatch.setattr("bench.data.datasets.SPLITS_DIR", splits)
+
+    def go(*extra: str) -> Path:
+        argv = [
+            "--server-url", fake_vlm,
+            "--methods", "uniform,keyframe,motus",
+            "--budgets", "2,3",
+            "--data", str(data),
+            "--out", str(tmp_path / "results"),
+            "--cache", str(tmp_path / "cache"),
+            "--name", "smoke",
+            *extra,
+        ]  # fmt: skip
+        run.main(argv)
+        return tmp_path / "results" / "smoke"
+
+    out = go("--subtitles", "sampled")
+    rows = [json.loads(line) for line in (out / "rows.jsonl").read_text().splitlines()]
+    assert len(rows) == 2 * 3 * 2  # questions x methods x budgets
+    for r in rows:
+        assert r["pred"] == ("A" if len(r["frames"]) % 2 == 0 else "B")
+        assert r["correct"] == (r["pred"] == r["gold"])
+        assert r["prompt_tokens"] == 40 + 30 * len(r["frames"]) and r["vlm_s"] > 0
+    texts = [
+        p["text"]
+        for body in FakeVLM.seen
+        for p in body["messages"][0]["content"]
+        if p["type"] == "text"
+    ]
+    assert any(t.startswith(prompt.SUBTITLE_HEADER) for t in texts)
+    assert not any("<font" in t for t in texts)  # markup stripped
+    meta = json.loads((out / "run.json").read_text())
+    assert meta["missing_videos"] == ["absent"] and meta["questions"] == 2
+
+    calls = len(FakeVLM.seen)
+    go("--subtitles", "sampled")  # resume: nothing left to do
+    assert len(FakeVLM.seen) == calls
+
+    score.main([str(out)])
+    summary = json.loads((out / "summary.json").read_text())
+    cells = {(e["method"], e["budget"]): e for e in summary}
+    assert cells[("uniform", 2)]["accuracy"] == 0.5  # "A" for two frames: right once
+    assert cells[("motus", 3)]["vs_baseline"]["baseline"] == "uniform"
+    assert (out / "summary.md").read_text().startswith("### videomme dev")
