@@ -124,18 +124,32 @@ def _resolve(path_or_url: str, cache: Path) -> Path:
     return found[0]
 
 
+def _no_transcript(asr: dict[str, Any] | None) -> str:
+    subs = "no subtitles found (sidecar .srt/.vtt or embedded text track)"
+    if not asr:
+        return f"{subs}; speech recognition was not asked for (whisper_model='none')"
+    status = asr.get("status")
+    if status == "no audio":
+        return f"{subs}, and the video has no audio track"
+    if status == "ok":
+        return f"{subs}; speech recognition found no speech"
+    hint = f" ({asr['hint']})" if asr.get("hint") else ""
+    return f"{subs}; speech recognition {status}: {asr.get('error', '')}{hint}"
+
+
 def _index_facts(ix: VideoIndex) -> dict[str, Any]:
     m = ix.meta
     video = m["media"]["video"]
     tr = ix.transcript
+    transcript: dict[str, Any]
     if tr is not None:
         transcript = {"status": "ready", "source": tr.source, "cues": len(tr.cues)}
+        if tr.language:
+            transcript["language"] = tr.language
+        if tr.source == "asr":
+            transcript["model"] = tr.origin.removeprefix("whisper:")
     else:
-        transcript = {
-            "status": "none",
-            "why": "no subtitles found (sidecar .srt/.vtt or embedded text track); "
-            "speech recognition is not installed in this build",
-        }
+        transcript = {"status": "none", "why": _no_transcript(m.get("asr"))}
     return {
         "video_id": ix.video_id,
         "path": str(ix.source),
@@ -249,12 +263,18 @@ def build_server(cache: str | Path | None = None) -> MCPServer:
 
         detail="fast" reads packet statistics only; "full" adds motion vectors where the codec
         exports them (H.264, MPEG-4 Part 2). subtitles: an .srt/.vtt file to use as the
-        transcript; sidecar and embedded subtitles are found automatically. whisper_model is
-        used once speech recognition is installed; this build has none."""
+        transcript; sidecar and embedded subtitles are found automatically. whisper_model:
+        speech recognition for videos without subtitles ("base" by default, "small" is slower
+        and more accurate, "none" skips it); it needs the asr extra, and the result says
+        whether a transcript exists and why not."""
 
         def work() -> dict[str, Any]:
             ix = index_video(
-                _resolve(path_or_url, root), detail=detail, cache=root, subtitles=subtitles
+                _resolve(path_or_url, root),
+                detail=detail,
+                cache=root,
+                subtitles=subtitles,
+                asr=whisper_model,
             )
             return _index_facts(ix)
 
@@ -324,12 +344,16 @@ def build_server(cache: str | Path | None = None) -> MCPServer:
         query: str | None = None,
         budget: int = 8,
         detail: Literal["fast", "full"] = "fast",
+        whisper_model: str = "base",
     ) -> Any:
         """One shot: index if needed, then the overview, the chosen frames and the speech that
-        matters (the best matches to the query, or the start of the transcript)."""
+        matters (the best matches to the query, or the start of the transcript).
+        whisper_model: as for index_video."""
 
         def work() -> list[Any]:
-            ix = index_video(_resolve(path_or_url, root), detail=detail, cache=root)
+            ix = index_video(
+                _resolve(path_or_url, root), detail=detail, cache=root, asr=whisper_model
+            )
             overview = ix.overview()
             speech: dict[str, Any] = {"status": "none"}
             if ix.transcript is not None:

@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import platform
 import subprocess
 import sys
@@ -32,10 +33,11 @@ from typing import Any
 import av
 
 from bench import costs, prompt
-from bench.methods import DEFAULT_SIDE, Method, Plan, Request, methods
+from bench.methods import DEFAULT_SIDE, Method, Motus, Plan, Request, methods
 from bench.tasks import Question, load
 from bench.vlm import BACKENDS, Client, Server, model_files
 from motus import __version__
+from motus import asr as speech
 from motus.frames import extract, fit
 from motus.probe import probe
 from motus.tokens import GridCost
@@ -139,6 +141,28 @@ def _transcript(q: Question, cache: dict[Path, Transcript | None]) -> Transcript
     return cache[q.subtitles]
 
 
+def _check_asr(chosen: list[Method], models: Path) -> None:
+    """Methods that recognise speech use the pinned local model and never download one: a run
+    that silently fell back to no transcript, or fetched weights mid-run, would not be the
+    method it names."""
+    needs = sorted({m.asr for m in chosen if isinstance(m, Motus) and m.asr})
+    if not needs:
+        return
+    os.environ.setdefault("MOTUS_WHISPER_DIR", str(models.resolve()))
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    if not speech.available():
+        raise SystemExit(
+            "speech recognition is not installed: "
+            "uv pip install --offline --no-index --find-links models/wheels faster-whisper"
+        )
+    for name in needs:
+        if not Path(speech.model_path(name)).is_dir():
+            raise SystemExit(
+                f"no local Whisper model {name!r} under $MOTUS_WHISPER_DIR: "
+                f"python -m bench.data fetch --only whisper-{name}"
+            )
+
+
 def run(args: argparse.Namespace) -> Path:
     loaded = load(args.task, args.split, args.data)
     qs = loaded.questions
@@ -163,6 +187,7 @@ def run(args: argparse.Namespace) -> Path:
     if unknown:
         raise SystemExit(f"unknown methods {unknown}; known: {sorted(registry)}")
     chosen: list[Method] = [registry[m]() for m in args.methods]
+    _check_asr(chosen, args.models)
     meta = {
         "args": {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
         "questions": len(qs),

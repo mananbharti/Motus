@@ -32,6 +32,7 @@ import numpy as np
 import numpy.typing as npt
 
 from motus import __version__, errors
+from motus import asr as speech
 from motus.allocator import Allocation, AllocatorConfig, Frame
 from motus.audio import ChangePoint, dedupe
 from motus.frames import extract
@@ -289,6 +290,31 @@ def _set_transcript(ix: VideoIndex, transcript: Transcript | None) -> None:
     ix.meta["semantic_shifts"] = _rows(shifts)
 
 
+def _heard(ix: VideoIndex, model: str) -> bool:
+    """Whether speech recognition with ``model`` already ran for this index (or cannot run:
+    no audio), so asking again would change nothing."""
+    tr, last = ix.transcript, ix.meta.get("asr") or {}
+    if tr is not None and tr.source == "asr":
+        return tr.origin == f"whisper:{model}"
+    return last.get("model") == model and last.get("status") == "no audio"
+
+
+def _listen(ix: VideoIndex, p: Path, model: str | None) -> bool:
+    """Transcribe a cached index that has no subtitles. Returns whether the index changed."""
+    if not speech.wanted(model) or model is None:
+        return False
+    if ix.transcript is not None and ix.transcript.source != "asr":
+        return False  # subtitles win
+    if _heard(ix, model):
+        return False
+    tr, status = speech.attempt(p, model)
+    ix.meta["asr"] = status
+    if tr is not None:
+        _set_transcript(ix, tr)
+        ix.meta["timings_s"]["asr"] = status["seconds"]
+    return True
+
+
 def index_video(
     path: str | Path,
     *,
@@ -296,16 +322,24 @@ def index_video(
     cache: str | Path | None = None,
     force: bool = False,
     subtitles: str | Path | None = None,
+    asr: str | None = None,
     workers: int = 4,
 ) -> VideoIndex:
-    """Analyse ``path`` (or reuse its cached analysis) and return the index."""
+    """Analyse ``path`` (or reuse its cached analysis) and return the index.
+
+    ``asr`` names a Whisper model (or a folder holding one) for videos without subtitles; None
+    skips speech recognition. A cached index is transcribed on a later call that asks for it,
+    and subtitles found later replace a recognised transcript. Speech recognition that is
+    missing or fails is recorded in the index (``meta["asr"]``), never raised.
+    """
     p = Path(path).expanduser().absolute()
     if not p.is_file():
         raise errors.input_not_found(str(p))
     vid = video_id(p)
     root = cache_root(cache) / vid
-    ix = None if force else _load(root, vid)
-    if ix is not None and (ix.detail == "full" or detail == "fast"):
+    old = None if force else _load(root, vid)
+    if old is not None and (old.detail == "full" or detail == "fast"):
+        ix = old
         changed = False
         if ix.meta["source"]["path"] != str(p):  # moved or renamed: same content
             ix.meta["source"]["path"] = str(p)
@@ -315,15 +349,26 @@ def index_video(
         ):
             _set_transcript(ix, load_transcript(p, subtitles))
             changed = True
-        elif ix.transcript is None and (late := load_transcript(p)) is not None:
+        elif (ix.transcript is None or ix.transcript.source == "asr") and (
+            late := load_transcript(p)
+        ) is not None:
             _set_transcript(ix, late)  # subtitles added since the video was indexed
             changed = True
+        changed = _listen(ix, p, asr) or changed
         if changed:
             _save(ix)
         return ix
 
     start = time.perf_counter()
-    a = analyse(p, detail=detail, workers=workers, subtitles=subtitles)
+    # A detail upgrade re-reads the picture; speech already recognised is kept, not redone,
+    # unless another model is asked for. Subtitles, when the new analysis finds any, still win.
+    kept: Transcript | None = None
+    kept_status: dict[str, Any] | None = None
+    if old is not None and subtitles is None and old.transcript is not None:
+        heard = old.transcript
+        if heard.source == "asr" and (not speech.wanted(asr) or heard.origin == f"whisper:{asr}"):
+            kept, kept_status = heard, old.meta.get("asr")
+    a = analyse(p, detail=detail, workers=workers, subtitles=subtitles, asr=None if kept else asr)
     audio = None
     if a.audio is not None:
         audio = {
@@ -353,6 +398,7 @@ def index_video(
         },
         "audio": audio,
         "transcript": None,
+        "asr": a.asr if a.asr is not None else kept_status,
         "semantic_shifts": [],
         "timings_s": {k: round(v, 4) for k, v in a.timings_s.items()},
         "notes": a.notes,
@@ -368,7 +414,7 @@ def index_video(
         a.packets.hidden.astype(bool),
         None,
     )
-    _set_transcript(ix, a.transcript)
+    _set_transcript(ix, a.transcript if a.transcript is not None or kept is None else kept)
     meta["timings_s"]["index"] = round(time.perf_counter() - start, 4)
     _save(ix)
     return ix

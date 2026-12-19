@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from motus.branding import DIST_NAME
+
 
 @dataclass
 class MotusError(Exception):
@@ -69,4 +71,21 @@ def url_unsupported(url: str, why: str) -> MotusError:
         f"cannot fetch {url}: {why}",
         "install yt-dlp (https://github.com/yt-dlp/yt-dlp) or download the video and pass "
         "its local path",
+    )
+
+
+def asr_unavailable() -> MotusError:
+    return MotusError(
+        "asr_unavailable",
+        "speech recognition is not installed",
+        f"install the asr extra (pip install '{DIST_NAME}[asr]'), or give a subtitle file",
+    )
+
+
+def asr_failed(model: str, why: str) -> MotusError:
+    return MotusError(
+        "asr_failed",
+        f"speech recognition with whisper model {model!r} failed: {why}",
+        "check the model name or folder (and the network on first use of a model name), or "
+        "give a subtitle file",
     )

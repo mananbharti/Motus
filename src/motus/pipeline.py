@@ -5,7 +5,8 @@ them (per question, in milliseconds); ``select`` does both.
 
 ``detail="fast"`` stays on packet statistics (no video decoding); ``"full"`` adds motion vectors
 for codecs whose decoder exports them (H.264, MPEG-4 Part 2) and falls back to packets
-elsewhere, saying so in ``notes``. Audio is decoded in a thread alongside motion decoding.
+elsewhere, saying so in ``notes``. Audio is decoded in a thread alongside motion decoding, and so
+is speech recognition when it is asked for and the video has no subtitles (:mod:`motus.asr`).
 
 Fusion (master doc 5.5): audio change points and, when a transcript exists, semantic shifts
 become extra segment boundaries, each with the audio-boundary bonus. A query multiplies novelty
@@ -19,11 +20,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 import numpy.typing as npt
 
+from motus import asr as speech
 from motus import codecs, errors
 from motus.allocator import Allocation, AllocatorConfig, allocate
 from motus.audio import AudioConfig, AudioSignals, ChangePoint, dedupe, read_audio
@@ -59,6 +61,7 @@ class Analysis:
     change_points: list[ChangePoint]  # audio and semantic, deduplicated: the extra boundaries
     novelty: F64
     spatial: F64  # intra-coding cost of each frame's shot (motus.novelty.spatial_detail)
+    asr: dict[str, Any] | None = None  # what speech recognition did, when it was asked for
     timings_s: dict[str, float] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
 
@@ -83,8 +86,11 @@ def analyse(
     audio: bool = True,
     audio_config: AudioConfig = AudioConfig(),
     subtitles: str | Path | None = None,
+    asr: str | None = None,
     merge_s: float = AllocatorConfig().merge_s,
 ) -> Analysis:
+    """Read every signal of ``path`` once. ``asr`` names a Whisper model (or folder) to
+    transcribe the speech with when no subtitles exist; None (the default) skips it."""
     p = Path(path)
     timings: dict[str, float] = {}
     notes: list[str] = []
@@ -94,8 +100,14 @@ def analyse(
     packets = read_tier0(p, audio=False).video
     timings["tier0"] = time.perf_counter() - t
 
-    with ThreadPoolExecutor(max_workers=1) as pool:
+    t = time.perf_counter()
+    transcript = load_transcript(p, subtitles)
+    timings["transcript"] = time.perf_counter() - t
+    listen = asr if transcript is None and speech.wanted(asr) else None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
         sound = pool.submit(read_audio, p, config=audio_config) if audio else None
+        heard = pool.submit(speech.attempt, p, listen) if listen is not None else None
 
         motion = None
         if detail == "full" and codecs.static(packets.codec).motion_vectors:
@@ -123,10 +135,17 @@ def analyse(
                 timings["audio"] = signals.elapsed_s
                 notes.extend(signals.notes)
 
+        asr_status: dict[str, Any] | None = None
+        if heard is not None:
+            transcript, asr_status = heard.result()
+            if "seconds" in asr_status:
+                timings["asr"] = float(asr_status["seconds"])
+            if asr_status["status"] in ("unavailable", "failed"):
+                notes.append(f"speech recognition skipped: {asr_status['error']}")
+
     t = time.perf_counter()
-    transcript = load_transcript(p, subtitles)
     shifts = semantic_shifts(transcript) if transcript is not None else []
-    timings["transcript"] = time.perf_counter() - t
+    timings["semantic"] = time.perf_counter() - t
     points = dedupe((signals.change_points if signals is not None else []) + shifts, merge_s)
 
     t = time.perf_counter()
@@ -151,6 +170,7 @@ def analyse(
         change_points=points,
         novelty=novelty,
         spatial=spatial,
+        asr=asr_status,
         timings_s=timings,
         notes=notes,
     )
@@ -213,6 +233,7 @@ def select(
     audio: bool = True,
     audio_config: AudioConfig = AudioConfig(),
     subtitles: str | Path | None = None,
+    asr: str | None = None,
     query: str | None = None,
     query_weight: float = 1.0,
 ) -> Selection:
@@ -225,6 +246,7 @@ def select(
         audio=audio,
         audio_config=audio_config,
         subtitles=subtitles,
+        asr=asr,
         merge_s=config.merge_s,
     )
     notes = list(a.notes)
@@ -258,6 +280,7 @@ def select(
         change_points=a.change_points,
         novelty=a.novelty,
         spatial=a.spatial,
+        asr=a.asr,
         timings_s=timings,
         notes=notes,
         allocation=allocation,

@@ -29,6 +29,7 @@ from bench.tasks import Question
 from motus.allocator import Frame
 from motus.tokens import GridCost, fit_tokens
 from motus.transcript import Cue, Transcript
+from tests.fakes import FakeWhisper
 from tests.synth import BURST_S, CUTS_S
 
 Clip = Callable[[str], Path]
@@ -364,3 +365,49 @@ def test_llama_server_choice_prefers_a_gpu(tmp_path: Path, monkeypatch: pytest.M
     assert env["LD_LIBRARY_PATH"].split(":")[:2] == [str(lib), str(lib / "cuda_v12")]
     monkeypatch.setenv("MOTUS_LLAMA_SERVER", str(cpu))
     assert vlm.binary()[0] == str(cpu)  # an explicit choice always wins
+
+
+def test_motus_asr_hears_the_soundtrack_not_the_subtitle_file(
+    whisper: type[FakeWhisper], clip: Clip, tmp_path: Path
+) -> None:
+    video = tmp_path / "videos" / "v1.mp4"
+    video.parent.mkdir()
+    shutil.copy(clip("h264_mp4"), video)
+    srt = tmp_path / "subtitles" / "v1.srt"  # kept apart from the videos, as Video-MME does
+    srt.parent.mkdir()
+    srt.write_text("1\n00:00:00,000 --> 00:00:02,000\nA square.\n\n")
+    m = Motus("motus-asr", tmp_path / "cache", asr="base")
+    assert m.cache.name == "motus-full-asr-base"
+    plan = m.plan(question(video, srt), Request(budget=4, subtitles=False))
+    ix = m.index(question(video, srt))
+    assert ix.transcript is not None and ix.transcript.source == "asr"  # the .srt is not read
+    assert len(plan.frames) == 4 and len(whisper.calls) == 1
+    plain = Motus("motus", tmp_path / "cache").index(question(video, srt))
+    assert plain.transcript is not None and plain.transcript.source == "file"  # its own cache
+
+    beside = tmp_path / "beside" / "v2.mp4"  # a sidecar would win over speech recognition
+    beside.parent.mkdir()
+    shutil.copy(clip("h264_mp4"), beside)
+    shutil.copy(srt, beside.with_suffix(".srt"))
+    with pytest.raises(RuntimeError, match="sidecar subtitles found"):
+        Motus("motus-asr", tmp_path / "cache", asr="base").index(question(beside))
+
+
+def test_runs_with_speech_recognition_need_the_local_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from motus import asr
+
+    models = tmp_path / "models"
+    monkeypatch.setenv("MOTUS_WHISPER_DIR", str(models))
+    chosen = [Motus("motus-asr", tmp_path, asr="base"), Motus("motus", tmp_path)]
+    monkeypatch.setattr(asr, "available", lambda: False)
+    with pytest.raises(SystemExit, match="not installed"):
+        run._check_asr(chosen, models)
+    monkeypatch.setattr(asr, "available", lambda: True)
+    with pytest.raises(SystemExit, match="fetch --only whisper-base"):
+        run._check_asr(chosen, models)
+    (models / "whisper-base").mkdir(parents=True)
+    (models / "whisper-base" / "model.bin").write_bytes(b"")
+    run._check_asr(chosen, models)  # ready: no download can happen mid-run
+    run._check_asr([Motus("motus", tmp_path)], models)  # nothing to check without asr

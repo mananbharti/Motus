@@ -98,6 +98,7 @@ def test_cli_tier1(clip, capsys: pytest.CaptureFixture[str]) -> None:  # type: i
 def test_cli_frames(clip, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:  # type: ignore[no-untyped-def]
     out_dir = tmp_path / "frames"
     args = ["frames", str(clip("h264_mp4")), "--budget", "6", "--out", str(out_dir)]
+    args += ["--whisper-model", "none"]  # the default asks for speech recognition
     assert main(args) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["signal_tier"] == 1 and len(out["frames"]) == 6 and not out["notes"]

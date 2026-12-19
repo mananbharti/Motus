@@ -72,7 +72,10 @@ strict = true
 files = ["src/motus", "bench"]
 
 [[tool.mypy.overrides]]
-module = ["av", "av.*", "pandas", "pandas.*", "pyarrow", "pyarrow.*", "tomli"]
+module = [
+    "av", "av.*", "faster_whisper", "faster_whisper.*", "pandas", "pandas.*", "pyarrow",
+    "pyarrow.*", "tomli",
+]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

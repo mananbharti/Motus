@@ -106,7 +106,7 @@ def _frames(args: argparse.Namespace) -> dict[str, object]:
     from motus.pipeline import frames_for, select
 
     start = time.perf_counter()
-    config = AllocatorConfig(alpha=args.alpha, within=args.within)
+    config = AllocatorConfig(alpha=args.alpha, within=args.within, tier_by=args.tier_by)
     sel = select(
         args.file,
         args.budget,
@@ -117,6 +117,7 @@ def _frames(args: argparse.Namespace) -> dict[str, object]:
         config=config,
         audio=not args.no_audio,
         subtitles=args.subtitles,
+        asr=None if args.no_audio else args.whisper_model,
         query=args.query,
         query_weight=args.query_weight,
     )
@@ -164,8 +165,10 @@ def _frames(args: argparse.Namespace) -> dict[str, object]:
         else {
             "source": sel.transcript.source,
             "origin": sel.transcript.origin,
+            "language": sel.transcript.language,
             "cues": len(sel.transcript.cues),
         },
+        "asr": sel.asr,
         "change_points": [[round(c.t, 3), c.kind, c.strength] for c in sel.change_points],
         "frames": frames,
         "timings_s": {k: round(v, 4) for k, v in sel.timings_s.items()},
@@ -178,7 +181,12 @@ def _index(args: argparse.Namespace) -> dict[str, object]:
     from motus.server import _index_facts
 
     ix = index_video(
-        args.file, detail=args.detail, cache=args.cache, force=args.force, subtitles=args.subtitles
+        args.file,
+        detail=args.detail,
+        cache=args.cache,
+        force=args.force,
+        subtitles=args.subtitles,
+        asr=args.whisper_model,
     )
     return _index_facts(ix)
 
@@ -193,6 +201,12 @@ def _overview(args: argparse.Namespace) -> dict[str, object]:
     else:
         ix = load_index(args.video, args.cache)
     return ix.overview(args.rows)
+
+
+WHISPER_HELP = (
+    "speech recognition for videos without subtitles: a Whisper model name (base, small, ...), "
+    "a folder holding one, or 'none' (needs the asr extra; default: base)"
+)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -227,13 +241,20 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--detail", choices=["fast", "full"], default="full")
     f.add_argument("--mode", choices=["raw", "per_type", "per_type_detrended"], default="raw")
     f.add_argument("--alpha", type=float, default=0.7)
-    f.add_argument("--within", choices=["peaks", "stratified"], default="peaks")
+    f.add_argument("--within", choices=["peaks", "stratified", "settled"], default="peaks")
+    f.add_argument(
+        "--tier-by",
+        choices=["novelty", "spatial"],
+        default="novelty",
+        help="rank frames for resolution tiers by novelty (the doc) or by spatial detail",
+    )
     f.add_argument("--spread-weight", type=float, default=0.0)
     f.add_argument("--workers", type=int, default=4)
     f.add_argument("--out", help="directory for the images and manifest.json")
     f.add_argument("--format", choices=["JPEG", "PNG", "WEBP"], default="JPEG")
     f.add_argument("--no-audio", action="store_true", help="ignore the soundtrack")
     f.add_argument("--subtitles", help="subtitle file (.srt/.vtt) to use as the transcript")
+    f.add_argument("--whisper-model", default="base", help=WHISPER_HELP)
     f.add_argument("--query", help="question to weight the transcript-relevant moments")
     f.add_argument("--query-weight", type=float, default=1.0)
     f.set_defaults(fn=_frames)
@@ -241,6 +262,7 @@ def main(argv: list[str] | None = None) -> int:
     ix.add_argument("file")
     ix.add_argument("--detail", choices=["fast", "full"], default="fast")
     ix.add_argument("--subtitles", help="subtitle file (.srt/.vtt) to use as the transcript")
+    ix.add_argument("--whisper-model", default="base", help=WHISPER_HELP)
     ix.add_argument("--cache", help="cache directory (default: $MOTUS_CACHE or ~/.cache/motus)")
     ix.add_argument("--force", action="store_true", help="re-analyse even if cached")
     ix.set_defaults(fn=_index)

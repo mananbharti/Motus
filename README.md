@@ -30,7 +30,7 @@ project. The name is a working name and may change.
 | Transcripts from subtitles: a given file, a sidecar (`name.srt`, `name.en.vtt`), or an embedded text stream | working, tested (SubRip, WebVTT, YouTube rolling captions, MKV); MP4 `mov_text` is read the same way but untested |
 | Semantic change points (lexical TextTiling) and query relevance (BM25) on the transcript | working, tested on synthetic transcripts; not yet evaluated on real speech |
 | Fusion: audio and semantic boundaries with the doc's audio-boundary bonus; query reweighting | working, tested end to end on synthetic clips; not yet evaluated on any benchmark |
-| Speech recognition (faster-whisper) | not built: its packages are not installed yet |
+| Speech recognition for videos without subtitles: faster-whisper on CPU (int8), Silero VAD, cues tightened to word timestamps, on the same clock as the frames; kept across re-indexing, replaced by subtitles found later; a missing or failing recogniser is recorded, never fatal | written; tested against a stand-in for faster-whisper (call arguments, timing, caching, failures); not yet run with the real model, whose packages and weights are downloading |
 | Index and cache: content-addressed, reused across renames, rebuilt on format change | working, tested |
 | MCP server: the doc's 7 tools plus `delete_index`, structured errors, inline or saved frames | working; contract-tested in memory and over stdio |
 | Benchmark harness: Video-MME and EgoSchema loaders; uniform, 1 fps, keyframe, FFmpeg scene-score and mpdecimate baselines; MOTUS variants and ablations; llama.cpp server backend; resumable runner; cluster-bootstrap CIs and McNemar tests | working; tested against a stand-in server; no VLM has been run yet (model still downloading) |
@@ -89,6 +89,11 @@ uv run motus index lecture.mp4 --detail full
 uv run motus overview lecture.mp4
 ```
 
+Speech recognition for videos without subtitles is the `asr` extra (`uv sync --extra asr`, or
+`pip install 'motus-mcp[asr]'`). `--whisper-model` picks the model (`base` by default, `small`
+is slower and more accurate, `none` skips it); its weights download on first use, or set
+`MOTUS_WHISPER_DIR` to a folder holding `whisper-base/` and the like.
+
 ## Use it from an agent (MCP, stdio)
 
 Not on PyPI yet, so point the agent at this checkout:
@@ -102,8 +107,9 @@ Tools: `index_video`, `get_video_overview`, `query_frames`, `get_transcript`,
 read the overview before spending frames and to cite frames by timestamp. Analyses are cached
 by content in `$MOTUS_CACHE` (default `~/.cache/motus`), so a second question about the same
 video costs milliseconds. URLs work when `yt-dlp` is installed (tested with a stand-in script,
-not against a live site). Transcripts come from subtitles (sidecar or embedded); speech
-recognition is not built yet.
+not against a live site). Transcripts come from subtitles (sidecar or embedded), else from
+speech recognition when the `asr` extra is installed (`whisper_model` on `index_video` and
+`analyze_video`); `index_video` says which, or why there is none.
 
 ## Benchmark (`bench/`)
 

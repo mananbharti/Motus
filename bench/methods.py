@@ -257,7 +257,13 @@ class Mpdecimate(Scanned):
 
 
 class Motus(Method):
-    """MOTUS through its own index, built once per video in a cache of its own per variant."""
+    """MOTUS through its own index, built once per video in a cache of its own per variant.
+
+    By default the transcript is the dataset's subtitle file, read only when the prompt shows
+    subtitles. With ``asr`` (a Whisper model name or folder) the transcript is what speech
+    recognition hears in the soundtrack instead, subtitle files are never read, and the speech
+    is used in every condition: it is part of MOTUS's audio input, not text the prompt shows.
+    """
 
     def __init__(
         self,
@@ -269,25 +275,43 @@ class Motus(Method):
         transcript: bool = True,
         query: bool = True,
         config: AllocatorConfig = AllocatorConfig(),
+        asr: str | None = None,
     ) -> None:
         self.name = name
-        self.cache = cache / f"motus-{detail}"
+        self.cache = cache / (f"motus-{detail}" + (f"-asr-{Path(asr).name}" if asr else ""))
         self.detail = detail
         self.audio, self.transcript, self.query = audio, transcript, query
         self.config = config
+        self.asr = asr
         self._index: dict[Path, VideoIndex] = {}
 
     def index(self, q: Question) -> VideoIndex:
         ix = self._index.get(q.path)
         if ix is None:
-            ix = index_video(q.path, detail=self.detail, cache=self.cache, subtitles=q.subtitles)  # type: ignore[arg-type]
+            subtitles = None if self.asr else q.subtitles
+            ix = index_video(
+                q.path,
+                detail=self.detail,  # type: ignore[arg-type]
+                cache=self.cache,
+                subtitles=subtitles,
+                asr=self.asr,
+            )
+            if self.asr:
+                tr, status = ix.transcript, ix.meta.get("asr") or {}
+                if tr is not None and tr.source != "asr":
+                    raise RuntimeError(
+                        f"{tr.source} subtitles found ({tr.origin}), so speech recognition did "
+                        f"not run; {self.name} expects videos without them"
+                    )
+                if status.get("status") not in ("ok", "no audio"):
+                    raise RuntimeError(f"speech recognition did not run: {status}")
             self._index = {q.path: ix}  # one video at a time: questions arrive grouped
         return ix
 
     def plan(self, q: Question, req: Request) -> Plan:
         ix = self.index(q)
         start = time.perf_counter()
-        use_text = self.transcript and req.subtitles
+        use_text = self.transcript and (req.subtitles or self.asr is not None)
         query = None
         if self.query and use_text:
             query = q.question + "\n" + "\n".join(q.options)
@@ -315,6 +339,7 @@ class Motus(Method):
 
 
 V2 = AllocatorConfig(within="settled", tier_by="spatial")  # candidates, not the doc's rules
+ASR_MODEL = "base"  # the doc's default; resolved to <models>/whisper-base by the runner
 
 
 def methods(cache: Path) -> dict[str, Callable[[], Method]]:
@@ -323,7 +348,8 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
     ``motus`` and ``motus-fast`` follow the doc's allocator (5.5). ``-v2`` adds two candidate
     changes, each also alone so a win can be credited: ``-settled`` (frames at calm points
     within segments, not novelty peaks) and ``-spatial`` (tiers by intra-coding cost, not by
-    novelty). Which one ships is decided on the dev split, never on test.
+    novelty). Which one ships is decided on the dev split, never on test. ``motus-asr`` reads
+    speech from the soundtrack instead of the subtitle file (see :class:`Motus`).
     """
     flat = AllocatorConfig(tiers=(448, 448, 448))
     return {
@@ -346,4 +372,5 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
         ),
         "motus-v2": lambda: Motus("motus-v2", cache, config=V2),
         "motus-fast-v2": lambda: Motus("motus-fast-v2", cache, detail="fast", config=V2),
+        "motus-asr": lambda: Motus("motus-asr", cache, asr=ASR_MODEL),
     }

@@ -83,7 +83,9 @@ def test_cli_frames_with_query(subtitled: Path, capsys: pytest.CaptureFixture[st
     assert out["transcript"] == {
         "source": "sidecar",
         "origin": str(subtitled.with_suffix(".srt")),
+        "language": None,
         "cues": 4,
     }
+    assert out["asr"] is None  # subtitles were found, so speech recognition never ran
     assert out["audio"]["codec"] == "aac" and out["change_points"][0][1] == "pause_end"
     assert len(out["frames"]) == 5 and np.isfinite([f["t"] for f in out["frames"]]).all()
