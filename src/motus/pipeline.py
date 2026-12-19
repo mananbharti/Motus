@@ -29,7 +29,13 @@ from motus.allocator import Allocation, AllocatorConfig, allocate
 from motus.audio import AudioConfig, AudioSignals, ChangePoint, dedupe, read_audio
 from motus.frames import ExtractedFrame, extract
 from motus.motion import MotionStats, align, read_tier1
-from motus.novelty import BytesMode, NoveltyWeights, tier0_novelty, tier1_novelty
+from motus.novelty import (
+    BytesMode,
+    NoveltyWeights,
+    spatial_detail,
+    tier0_novelty,
+    tier1_novelty,
+)
 from motus.packets import VideoPackets, read_tier0
 from motus.probe import MediaInfo, probe
 from motus.transcript import Transcript, load_transcript, relevance, semantic_shifts
@@ -52,6 +58,7 @@ class Analysis:
     transcript: Transcript | None
     change_points: list[ChangePoint]  # audio and semantic, deduplicated: the extra boundaries
     novelty: F64
+    spatial: F64  # intra-coding cost of each frame's shot (motus.novelty.spatial_detail)
     timings_s: dict[str, float] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
 
@@ -124,9 +131,12 @@ def analyse(
 
     t = time.perf_counter()
     if motion is not None:
-        novelty = tier1_novelty(packets, align(packets, motion), mode=mode, weights=weights)
+        aligned = align(packets, motion)
+        novelty = tier1_novelty(packets, aligned, mode=mode, weights=weights)
+        spatial = spatial_detail(packets, aligned.qp)
     else:
         novelty = tier0_novelty(packets, mode=mode, weights=weights)
+        spatial = spatial_detail(packets)
     timings["novelty"] = time.perf_counter() - t
     return Analysis(
         path=p,
@@ -140,6 +150,7 @@ def analyse(
         transcript=transcript,
         change_points=points,
         novelty=novelty,
+        spatial=spatial,
         timings_s=timings,
         notes=notes,
     )
@@ -155,6 +166,7 @@ def choose(
     change_points: list[ChangePoint],
     transcript: Transcript | None,
     source_long_side: int | None,
+    spatial: F64 | None = None,
     query: str | None = None,
     query_weight: float = 1.0,
     t0: float | None = None,
@@ -184,6 +196,7 @@ def choose(
         extra_boundaries_s=np.asarray([c.t for c in change_points], dtype=np.float64),
         segment_weight=weight,
         source_long_side=source_long_side,
+        spatial=spatial,
         config=config,
     )
 
@@ -225,6 +238,7 @@ def select(
         change_points=a.change_points,
         transcript=a.transcript,
         source_long_side=max(a.width, a.height) or None,
+        spatial=a.spatial,
         query=query,
         query_weight=query_weight,
         config=config,
@@ -243,6 +257,7 @@ def select(
         transcript=a.transcript,
         change_points=a.change_points,
         novelty=a.novelty,
+        spatial=a.spatial,
         timings_s=timings,
         notes=notes,
         allocation=allocation,

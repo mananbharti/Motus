@@ -182,3 +182,23 @@ def tier1_novelty(
         mv_spread_z=motion_signal(motion.mv_spread, packets) if weights.mv_spread > 0 else None,
         weights=weights,
     )
+
+
+def spatial_detail(packets: VideoPackets, qp: F64 | None = None) -> F64:
+    """Per frame, the intra-coding cost of its shot: the size of the latest I-frame at or before
+    it (the first one for frames before any), times ``2 ** (QP / 6)`` when every I-frame has a
+    decoder-reported QP (H.264-style quantisers halve the bits about every 6 steps).
+
+    An encoder spends intra bits on edges, texture and text, so this ranks how much a frame
+    gains from pixels; motion does not enter it. Film grain and noise also cost bits, so grainy
+    footage reads as detailed. NaN everywhere when the stream has no I-frames.
+    """
+    intra = np.nonzero(packets.key | (packets.ftype == FrameType.I))[0]
+    if intra.size == 0:
+        return np.full(packets.n, np.nan)
+    cost = packets.size[intra].astype(np.float64)
+    if qp is not None and np.isfinite(qp[intra]).all():
+        cost = cost * np.exp2(qp[intra] / 6.0)
+    pos = np.searchsorted(packets.t[intra], packets.t, side="right") - 1
+    out: F64 = cost[np.clip(pos, 0, intra.size - 1)]
+    return out

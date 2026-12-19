@@ -51,16 +51,22 @@ class GridCost:
 
 
 def fit_tokens(
-    frames: list[Frame], cap: int, cost: Callable[[int], int], ladder: Sequence[int]
+    frames: list[Frame],
+    cap: int,
+    cost: Callable[[int], int],
+    ladder: Sequence[int],
+    rank: Sequence[float] | None = None,
 ) -> list[Frame]:
-    """Lower tiers, least novel frames first, until ``frames`` cost at most ``cap`` tokens.
+    """Lower tiers, lowest ``rank`` first, until ``frames`` cost at most ``cap`` tokens.
 
     ``ladder`` lists the tiers a frame may take (the allocator's, already capped at the source
-    size). Each step takes the least novel frame at the largest tier in use one rung down; frames
-    are dropped (least novel first, keeping one) only once all of them sit on the lowest rung.
+    size); ``rank`` defaults to each frame's novelty (pass the spatial detail when tiers follow
+    it). Each step takes the lowest-ranked frame at the largest tier in use one rung down;
+    frames are dropped (lowest rank first, keeping one) only once all sit on the lowest rung.
     """
     rungs = sorted(set(ladder) | {f.tier for f in frames})
-    keep = sorted(range(len(frames)), key=lambda i: (frames[i].novelty, frames[i].t))
+    r = [f.novelty for f in frames] if rank is None else list(rank)
+    keep = sorted(range(len(frames)), key=lambda i: (r[i], frames[i].t))
     tier = {i: frames[i].tier for i in keep}
     total = sum(cost(t) for t in tier.values())
     while total > cap and tier:

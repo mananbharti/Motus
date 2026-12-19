@@ -84,3 +84,40 @@ def test_tier0_novelty_modes_run(clip) -> None:  # type: ignore[no-untyped-def]
     for mode in ("raw", "per_type", "per_type_detrended"):
         nov = tier0_novelty(v, mode=mode)  # type: ignore[arg-type]
         assert nov.shape == (v.n,) and np.isfinite(nov).all()
+
+
+def _packets(t: list[float], size: list[int], ftype: list[int]):  # type: ignore[no-untyped-def]
+    from fractions import Fraction
+
+    from motus.packets import VideoPackets
+
+    n = len(t)
+    return VideoPackets(
+        t=np.asarray(t, dtype=np.float64),
+        pts=np.arange(n, dtype=np.int64),
+        size=np.asarray(size, dtype=np.int64),
+        key=np.asarray([f == FrameType.I for f in ftype]),
+        ftype=np.asarray(ftype, dtype=np.int8),
+        hidden=np.zeros(n, dtype=bool),
+        time_base=Fraction(1, 1),
+        codec="h264",
+        fps=1.0,
+    )
+
+
+def test_spatial_detail_follows_the_shot_intra_cost() -> None:
+    from motus.novelty import spatial_detail
+
+    i, p = int(FrameType.I), int(FrameType.P)
+    pk = _packets([0, 1, 2, 3, 4, 5], [9000, 300, 200, 2000, 100, 100], [p, i, p, i, p, p])
+    sd = spatial_detail(pk)
+    # frames take the latest I-frame at or before them; the first frame, the first I-frame
+    assert sd.tolist() == [300, 300, 300, 2000, 2000, 2000]
+    qp = np.asarray([np.nan, 30.0, 31.0, 24.0, 25.0, 25.0])
+    scaled = spatial_detail(pk, qp)
+    assert scaled[1] == pytest.approx(300 * 2**5) and scaled[3] == pytest.approx(2000 * 2**4)
+    partial = qp.copy()
+    partial[3] = np.nan  # one I-frame without QP: sizes are left unscaled rather than mixed
+    assert spatial_detail(pk, partial).tolist() == sd.tolist()
+    none = _packets([0, 1], [10, 10], [p, p])
+    assert np.isnan(spatial_detail(none)).all()

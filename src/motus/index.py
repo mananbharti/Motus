@@ -1,7 +1,8 @@
 """Index and cache (master doc 5.6): analyse a video once, then answer many questions from disk.
 
     <cache>/<video_id>/index.json    facts, change points, transcript, timings, notes
-    <cache>/<video_id>/signals.npz   per-frame arrays: time, novelty, keyframe, hidden
+    <cache>/<video_id>/signals.npz   per-frame arrays: time, novelty, spatial detail, keyframe,
+                                     hidden
     <cache>/<video_id>/frames/       extracted frames, written on first request
 
 ``video_id`` hashes the file's size, its first and last MiB and 16 samples between them: the
@@ -37,7 +38,7 @@ from motus.frames import extract
 from motus.pipeline import Detail, analyse, choose
 from motus.transcript import Transcript, load_transcript, semantic_shifts
 
-INDEX_VERSION = 1
+INDEX_VERSION = 2  # 2: per-frame spatial detail in signals.npz
 HEAD = TAIL = 1 << 20
 SAMPLE = 64 << 10
 SAMPLES = 16
@@ -88,6 +89,7 @@ class VideoIndex:
     meta: dict[str, Any]
     t: F64
     novelty: F64
+    spatial: F64
     key: BOOL
     hidden: BOOL
     transcript: Transcript | None
@@ -158,6 +160,7 @@ class VideoIndex:
             change_points=dedupe(points, config.merge_s),
             transcript=self.transcript if use_transcript else None,
             source_long_side=self.long_side,
+            spatial=self.spatial,
             query=query,
             query_weight=query_weight,
             t0=t0,
@@ -255,12 +258,13 @@ def _load(root: Path, video: str) -> VideoIndex | None:
         if meta.get("index_version") != INDEX_VERSION:
             return None
         with np.load(arrays_path) as z:
-            t, nov, key, hidden = z["t"], z["novelty"], z["key"], z["hidden"]
+            t, nov, sp = z["t"], z["novelty"], z["spatial"]
+            key, hidden = z["key"], z["hidden"]
     except (OSError, ValueError, KeyError):
         return None  # damaged or partial: rebuild
     tr = meta.get("transcript")
     transcript = Transcript.from_json(tr) if tr else None
-    return VideoIndex(video, root, meta, t, nov, key, hidden, transcript)
+    return VideoIndex(video, root, meta, t, nov, sp, key, hidden, transcript)
 
 
 def _save(ix: VideoIndex) -> None:
@@ -268,7 +272,9 @@ def _save(ix: VideoIndex) -> None:
     fd, tmp = tempfile.mkstemp(dir=ix.root, prefix=".signals.", suffix=".npz")
     os.close(fd)
     try:
-        np.savez_compressed(tmp, t=ix.t, novelty=ix.novelty, key=ix.key, hidden=ix.hidden)
+        np.savez_compressed(
+            tmp, t=ix.t, novelty=ix.novelty, spatial=ix.spatial, key=ix.key, hidden=ix.hidden
+        )
         os.replace(tmp, ix.root / "signals.npz")
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
@@ -357,6 +363,7 @@ def index_video(
         meta,
         a.packets.t.astype(np.float64),
         a.novelty.astype(np.float64),
+        a.spatial.astype(np.float64),
         a.packets.key.astype(bool),
         a.packets.hidden.astype(bool),
         None,

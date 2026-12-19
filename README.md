@@ -23,6 +23,7 @@ project. The name is a working name and may change.
 | Tier 1: per-frame motion-vector mean, p95, near-zero fraction and spread, plus mean QP | working, tested; chunked parallel decoding checked identical to one sequential pass |
 | Full novelty (motion terms + bytes + keyframes) | working, tested; weights not yet fitted |
 | Allocator: segments, water-filling over novelty mass, resolution tiers (master doc 5.5) | working, tested on synthetic curves; not yet evaluated on any benchmark |
+| Allocator candidates beyond the doc: frames at calm points within segments instead of novelty peaks (peaks land mid-transition on real footage), and tiers from spatial detail (intra-coding cost) that never spend more pixels than all frames at the middle tier | working, tested on synthetic curves; checked by eye on 2 real videos; the Video-MME dev split decides whether they replace the doc's rules |
 | Frame extraction at chosen times, in display geometry (pixel aspect, rotation) | working; tested bit-exact against sequential decoding, MP4 and MPEG-TS |
 | `motus frames`: file to chosen, extracted frames | working; a 95 s 720p clip takes 0.8 s end to end |
 | Audio signals: sound activity, spectral flux, change points (pause ends, acoustic changes, sound events), no model needed | working; tested on synthetic soundtracks with known events, timestamp gaps and delayed audio in MP4, MPEG-TS and MKV; 425x to 577x realtime on 13 real clips |

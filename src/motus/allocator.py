@@ -23,8 +23,19 @@ how the budget was spent.
    picture is flat, the moment the sound or topic changed is the one shown.
    ``within="stratified"``: the segment cut into equal parts, the peak of each part; it trades
    some peak focus for coverage (an ablation target).
-5. Tier. Within the chosen set, the top ``top_q`` by novelty get the largest tier, the bottom
-   ``bottom_q`` the smallest, the rest the middle one; never above the source resolution.
+   ``within="settled"`` (not in the doc): equal parts too, but in the middle half of each part the
+   calmest frame (lowest novelty averaged over +-``settle_s``). Novelty still decides how many
+   frames a segment gets; the frames themselves avoid the change in progress (a slide sliding
+   in, a dissolve, motion blur), which peak picking lands on.
+5. Tier. ``tier_by="novelty"`` (the doc): within the chosen set, the top ``top_q`` by novelty
+   get the largest tier, the bottom ``bottom_q`` the smallest, the rest the middle one.
+   ``tier_by="spatial"`` (not in the doc): pixels follow detail, not motion. ``spatial`` is the
+   intra-coding cost of each frame's shot; every frame starts at the middle tier, frames below
+   ``spatial_low`` times the median of the chosen set drop to the smallest, and the pixels that
+   frees go to frames above ``spatial_high`` times the median, most detailed first, one step to
+   the largest tier while the total stays within every frame at the middle tier. So the chosen
+   set never costs more pixels than the same frames sent at the middle tier. Tiers are never
+   above the source resolution.
 
 ``segment_weight`` multiplies segment mass before water-filling: query-aware reweighting from
 the transcript plugs in there.
@@ -54,8 +65,12 @@ class AllocatorConfig:
     peak_z: float = 2.0  # novelty peaks above this become segment boundaries
     boundary_bonus_s: float = 2.0  # mass per extra boundary, in seconds of median density
     boundary_pick_z: float = 1.0  # preference for the frame at an extra boundary when picking
-    within: Literal["peaks", "stratified"] = "peaks"
+    within: Literal["peaks", "stratified", "settled"] = "peaks"
+    settle_s: float = 0.5  # half-width of the novelty average "settled" picking minimises
     tiers: tuple[int, int, int] = (224, 448, 896)  # longer side in pixels
+    tier_by: Literal["novelty", "spatial"] = "novelty"
+    spatial_low: float = 0.6  # x median of the chosen frames: below, the smallest tier
+    spatial_high: float = 1.5  # above, the largest tier, as far as the freed pixels go
     bottom_q: float = 0.3
     top_q: float = 0.1
 
@@ -210,10 +225,39 @@ def water_fill(weight: F64, budget: int, capacity: npt.NDArray[np.int64]) -> npt
     return counts
 
 
-def _pick(t: F64, nov: F64, k: int, spacing: float, within: str) -> list[int]:
+def moving_mean(t: F64, x: F64, half_s: float) -> F64:
+    """Mean of ``x`` over frames within ``half_s`` seconds of each frame (``t`` ascending)."""
+    c = np.concatenate([[0.0], np.cumsum(x)])
+    lo = np.searchsorted(t, t - half_s, side="left")
+    hi = np.searchsorted(t, t + half_s, side="right")
+    out: F64 = (c[hi] - c[lo]) / np.maximum(hi - lo, 1)
+    return out
+
+
+def _settled(t: F64, nov: F64, k: int, half_s: float) -> list[int]:
+    calm = moving_mean(t, nov, half_s)
+    edges = np.linspace(t[0], t[-1] + 1e-9, k + 1)
+    out: list[int] = []
+    for a, b in itertools.pairwise(edges):
+        span = b - a
+        idx = np.nonzero((t >= a + 0.25 * span) & (t < b - 0.25 * span))[0]
+        if idx.size == 0:
+            idx = np.nonzero((t >= a) & (t < b))[0]
+        if idx.size:
+            # ties (a still shot) go to the frame nearest the middle of the part
+            off = np.abs(t[idx] - (a + b) / 2) / max(span, 1e-9)
+            out.append(int(idx[np.argmin(calm[idx] + 1e-6 * off)]))
+    return out
+
+
+def _pick(
+    t: F64, nov: F64, k: int, spacing: float, within: str, settle_s: float = 0.5
+) -> list[int]:
     """``k`` frame indices (into this segment's arrays), at least ``spacing`` seconds apart."""
     if k <= 0 or t.size == 0:
         return []
+    if within == "settled":
+        return _settled(t, nov, k, settle_s)
     if within == "stratified":
         edges = np.linspace(t[0], t[-1] + 1e-9, k + 1)
         out: list[int] = []
@@ -231,19 +275,43 @@ def _pick(t: F64, nov: F64, k: int, spacing: float, within: str) -> list[int]:
     return chosen
 
 
-def _tiers(nov: F64, config: AllocatorConfig, source_long_side: int | None) -> list[int]:
-    n = nov.size
+def _tiers(rank: F64, config: AllocatorConfig, source_long_side: int | None) -> list[int]:
+    n = rank.size
     small, mid, large = config.tiers
     if source_long_side:
         small, mid, large = (min(x, source_long_side) for x in (small, mid, large))
     out = [mid] * n
-    order = np.argsort(nov, kind="stable")  # ascending
+    order = np.argsort(rank, kind="stable")  # ascending
     n_bottom = int(config.bottom_q * n + 0.5)  # round half up, not Python's half-to-even
     n_top = min(n - n_bottom, int(config.top_q * n + 0.5))
     for i in order[:n_bottom]:
         out[int(i)] = small
     for i in order[n - n_top :] if n_top else []:
         out[int(i)] = large
+    return out
+
+
+def _spatial_tiers(sp: F64, config: AllocatorConfig, source_long_side: int | None) -> list[int]:
+    small, mid, large = config.tiers
+    if source_long_side:
+        small, mid, large = (min(x, source_long_side) for x in (small, mid, large))
+    n = sp.size
+    med = float(np.median(sp))
+    ratio = sp / med if med > 0 else np.ones(n)
+    out = [mid] * n
+    spare = 0  # pixels (long side squared; the aspect ratio is the video's) below all-mid
+    for i in np.argsort(ratio, kind="stable"):
+        if ratio[i] >= config.spatial_low:
+            break
+        out[int(i)] = small
+        spare += mid * mid - small * small
+    for i in np.argsort(-ratio, kind="stable"):
+        if ratio[i] <= config.spatial_high:
+            break
+        extra = large * large - mid * mid
+        if extra <= spare:
+            out[int(i)] = large
+            spare -= extra
     return out
 
 
@@ -257,6 +325,7 @@ def allocate(
     extra_boundaries_s: F64 | None = None,
     segment_weight: F64 | None = None,
     source_long_side: int | None = None,
+    spatial: F64 | None = None,
     config: AllocatorConfig = AllocatorConfig(),
 ) -> Allocation:
     """Choose up to ``budget`` frames from a novelty curve.
@@ -264,7 +333,8 @@ def allocate(
     ``t`` must be ascending. ``eligible`` masks the frames that can be shown (hidden reference
     frames cannot). ``segment_weight`` is a per-frame multiplier on novelty mass, applied before
     segments merge and frames are shared out; query-aware reweighting (relevance of the
-    transcript around each frame to the question) plugs in here."""
+    transcript around each frame to the question) plugs in here. ``spatial`` (per frame, any
+    scale) ranks frames for tiers when ``config.tier_by == "spatial"``."""
     if t.size != novelty.size:
         raise ValueError("t and novelty must have the same length")
     if budget < 1 or t.size == 0:
@@ -301,13 +371,20 @@ def allocate(
     )
     counts = water_fill(np.asarray(mass) ** config.alpha, budget, capacity)
 
+    rank = nv if config.within == "settled" else score  # settling looks for calm, not bonuses
     picked: list[tuple[int, int]] = []  # (index into tt, segment)
     for s, (a, b) in enumerate(itertools.pairwise(edges)):
-        for i in _pick(tt[a:b], score[a:b], int(counts[s]), config.min_spacing_s, config.within):
+        k = int(counts[s])
+        for i in _pick(tt[a:b], rank[a:b], k, config.min_spacing_s, config.within, config.settle_s):
             picked.append((a + i, s))
     picked.sort()
     sel = np.asarray([p for p, _ in picked], dtype=np.int64)
     tiers = _tiers(nv[sel], config, source_long_side) if sel.size else []
+    if config.tier_by == "spatial" and spatial is not None and sel.size:
+        sp = spatial[idx][sel].astype(np.float64)
+        if np.isfinite(sp).any():
+            sp = np.where(np.isfinite(sp), sp, np.nanmedian(sp))
+            tiers = _spatial_tiers(sp, config, source_long_side)
     frames = [
         Frame(float(tt[p]), int(idx[p]), tier, float(nv[p]), s)
         for (p, s), tier in zip(picked, tiers, strict=True)

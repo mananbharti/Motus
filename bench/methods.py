@@ -25,7 +25,7 @@ import json
 import math
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -268,15 +268,13 @@ class Motus(Method):
         audio: bool = True,
         transcript: bool = True,
         query: bool = True,
-        tiers: tuple[int, int, int] | None = None,
+        config: AllocatorConfig = AllocatorConfig(),
     ) -> None:
         self.name = name
         self.cache = cache / f"motus-{detail}"
         self.detail = detail
         self.audio, self.transcript, self.query = audio, transcript, query
-        self.config = (
-            AllocatorConfig() if tiers is None else replace(AllocatorConfig(), tiers=tiers)
-        )
+        self.config = config
         self._index: dict[Path, VideoIndex] = {}
 
     def index(self, q: Question) -> VideoIndex:
@@ -306,14 +304,28 @@ class Motus(Method):
         if req.token_cap is not None and req.model is not None:
             long_side = max(ix.size)
             ladder = [min(t, long_side) for t in self.config.tiers]
-            frames = fit_tokens(frames, req.token_cap, req.model.tier_cost(*ix.size), ladder)
+            rank = None
+            if self.config.tier_by == "spatial":
+                rank = [float(ix.spatial[f.index]) for f in frames]
+            cost = req.model.tier_cost(*ix.size)
+            frames = fit_tokens(frames, req.token_cap, cost, ladder, rank)
         prep = float(ix.meta["timings_s"].get("index", 0.0))
         plan = tuple((f.t, f.tier) for f in frames)
         return Plan(plan, prep, time.perf_counter() - start, tuple(notes))
 
 
+V2 = AllocatorConfig(within="settled", tier_by="spatial")  # candidates, not the doc's rules
+
+
 def methods(cache: Path) -> dict[str, Callable[[], Method]]:
-    """Every method the runner knows, by name."""
+    """Every method the runner knows, by name.
+
+    ``motus`` and ``motus-fast`` follow the doc's allocator (5.5). ``-v2`` adds two candidate
+    changes, each also alone so a win can be credited: ``-settled`` (frames at calm points
+    within segments, not novelty peaks) and ``-spatial`` (tiers by intra-coding cost, not by
+    novelty). Which one ships is decided on the dev split, never on test.
+    """
+    flat = AllocatorConfig(tiers=(448, 448, 448))
     return {
         "uniform": Uniform,
         "fps1": Fps,
@@ -325,5 +337,13 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
         "motus-noaudio": lambda: Motus("motus-noaudio", cache, audio=False),
         "motus-noquery": lambda: Motus("motus-noquery", cache, query=False),
         "motus-notext": lambda: Motus("motus-notext", cache, transcript=False),
-        "motus-flat": lambda: Motus("motus-flat", cache, tiers=(448, 448, 448)),
+        "motus-flat": lambda: Motus("motus-flat", cache, config=flat),
+        "motus-settled": lambda: Motus(
+            "motus-settled", cache, config=AllocatorConfig(within="settled")
+        ),
+        "motus-spatial": lambda: Motus(
+            "motus-spatial", cache, config=AllocatorConfig(tier_by="spatial")
+        ),
+        "motus-v2": lambda: Motus("motus-v2", cache, config=V2),
+        "motus-fast-v2": lambda: Motus("motus-fast-v2", cache, detail="fast", config=V2),
     }

@@ -200,3 +200,56 @@ def test_no_segment_sliver_at_the_end() -> None:
     key = np.zeros(t.size, dtype=bool)
     a = allocate(t, np.zeros(t.size), 4, keyframe=key, extra_boundaries_s=np.asarray([29.5]))
     assert all(s.t0 < 29.0 for s in a.segments)
+
+
+def test_settled_picking_avoids_the_change_in_progress() -> None:
+    t = np.arange(0, 20, 0.04)  # 25 fps, one segment (no keyframes, no peaks above peak_z)
+    nov = np.zeros(t.size)
+    burst = (t >= 9.0) & (t < 11.0)  # a slide sliding in: novelty high while it moves
+    nov[burst] = 1.5
+    peak = allocate(t, nov, 1, config=AllocatorConfig(peak_z=99))
+    settled = allocate(t, nov, 1, config=AllocatorConfig(peak_z=99, within="settled"))
+    assert 9.0 <= peak.frames[0].t < 11.0  # the doc's rule shows the change mid-way
+    (f,) = settled.frames
+    assert not 8.5 <= f.t < 11.45  # a calm second around it: clear of the burst
+    assert 5.0 <= f.t < 15.0  # in the middle half of the segment
+
+
+def test_settled_picking_spreads_over_a_still_segment() -> None:
+    t = np.arange(0, 40, 0.04)
+    got = allocate(t, np.zeros(t.size), 4, config=AllocatorConfig(peak_z=99, within="settled"))
+    assert [round(f.t) for f in got.frames] == [5, 15, 25, 35]  # middle of each quarter
+
+
+def test_spatial_tiers_give_pixels_to_detail_not_motion() -> None:
+    t = np.arange(0, 100, 1.0)
+    nov = np.zeros(t.size)
+    nov[[5, 15, 25, 35, 45, 55, 65, 75, 85, 95]] = np.linspace(3, 4, 10)  # motion peaks
+    spatial = np.full(t.size, 10.0)
+    spatial[40:50] = 50.0  # a detailed (text) stretch with no motion
+    spatial[0:40] = 1.0  # four flat stretches (titles, black): their pixels fund one upgrade
+    key = (np.arange(t.size) % 10) == 0
+    cfg = AllocatorConfig(merge_s=0.5, tier_by="spatial")
+    got = allocate(t, nov, 10, keyframe=key, spatial=spatial, config=cfg)
+    tier = {round(f.t): f.tier for f in got.frames}
+    assert [s for s, x in tier.items() if x == 896] == [45]  # the detailed frame
+    assert sorted(s for s, x in tier.items() if x == 224) == [5, 15, 25, 35]  # the flat ones
+    pixels = sum(f.tier**2 for f in got.frames)
+    assert pixels <= len(got.frames) * 448**2  # never more than every frame at the middle tier
+    spatial[30:40] = 10.0  # three flat frames free too little for an upgrade
+    fewer = allocate(t, nov, 10, keyframe=key, spatial=spatial, config=cfg)
+    assert 896 not in {f.tier for f in fewer.frames}
+    doc = allocate(t, nov, 10, keyframe=key, spatial=spatial, config=AllocatorConfig(merge_s=0.5))
+    assert [f.t for f in doc.frames] == [f.t for f in got.frames]  # same frames, other tiers
+    assert any(f.tier == 896 and round(f.t) != 45 for f in doc.frames)
+
+
+def test_spatial_tiers_leave_uniform_detail_alone() -> None:
+    t = np.arange(0, 100, 1.0)
+    nov = np.zeros(t.size)
+    key = (np.arange(t.size) % 10) == 0
+    rng = np.random.default_rng(0)
+    spatial = 10.0 * (1 + 0.2 * rng.standard_normal(t.size))  # all text cards, say
+    cfg = AllocatorConfig(merge_s=0.5, tier_by="spatial")
+    got = allocate(t, nov, 10, keyframe=key, spatial=spatial, config=cfg)
+    assert {f.tier for f in got.frames} == {448}  # no forced 224s, unlike quantile tiers
