@@ -30,7 +30,9 @@ project. The name is a working name and may change.
 | Semantic change points (lexical TextTiling) and query relevance (BM25) on the transcript | working, tested on synthetic transcripts; not yet evaluated on real speech |
 | Fusion: audio and semantic boundaries with the doc's audio-boundary bonus; query reweighting | working, tested end to end on synthetic clips; not yet evaluated on any benchmark |
 | Speech recognition (faster-whisper) | not built: its packages are not installed yet |
-| Index and cache, MCP server, benchmark harness | not built yet |
+| Index and cache: content-addressed, reused across renames, rebuilt on format change | working, tested |
+| MCP server: the doc's 7 tools plus `delete_index`, structured errors, inline or saved frames | working; contract-tested in memory and over stdio |
+| Benchmark harness | not built yet |
 
 ## Codec support (measured)
 
@@ -82,7 +84,25 @@ uv run motus tier0 clip.mp4 --mode per_type
 uv run motus tier1 clip.mp4 --mode per_type
 uv run motus frames clip.mp4 --budget 16 --out frames/
 uv run motus frames lecture.mp4 --budget 16 --query "when is the proof finished?"
+uv run motus index lecture.mp4 --detail full
+uv run motus overview lecture.mp4
 ```
+
+## Use it from an agent (MCP, stdio)
+
+Not on PyPI yet, so point the agent at this checkout:
+
+```
+claude mcp add motus -- uv run --directory /path/to/Motus motus-mcp
+```
+
+Tools: `index_video`, `get_video_overview`, `query_frames`, `get_transcript`,
+`search_moments`, `analyze_video`, `list_indices`, `delete_index`. The server tells the agent to
+read the overview before spending frames and to cite frames by timestamp. Analyses are cached
+by content in `$MOTUS_CACHE` (default `~/.cache/motus`), so a second question about the same
+video costs milliseconds. URLs work when `yt-dlp` is installed (tested with a stand-in script,
+not against a live site). Transcripts come from subtitles (sidecar or embedded); speech
+recognition is not built yet.
 
 ## Research positioning
 

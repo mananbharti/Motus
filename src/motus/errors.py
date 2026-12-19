@@ -41,3 +41,32 @@ def no_video_stream(path: str) -> MotusError:
         f"{path} has no video stream",
         "audio-only files are not supported; pass a video file",
     )
+
+
+def index_not_found(video_id: str) -> MotusError:
+    return MotusError(
+        "index_not_found",
+        f"no index for video_id {video_id!r}",
+        "call index_video with the file path first; list_indices shows what is cached",
+    )
+
+
+def source_missing(path: str, video_id: str) -> MotusError:
+    return MotusError(
+        "source_missing",
+        f"the indexed file is no longer at {path} (video_id {video_id})",
+        "call index_video with the file's new path; the cached analysis is reused",
+    )
+
+
+def invalid_argument(name: str, why: str) -> MotusError:
+    return MotusError("invalid_argument", f"{name}: {why}", "fix the argument and call again")
+
+
+def url_unsupported(url: str, why: str) -> MotusError:
+    return MotusError(
+        "url_unsupported",
+        f"cannot fetch {url}: {why}",
+        "install yt-dlp (https://github.com/yt-dlp/yt-dlp) or download the video and pass "
+        "its local path",
+    )

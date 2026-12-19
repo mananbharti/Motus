@@ -1,5 +1,8 @@
 """From a video file to chosen frames: picture signals, sound and transcript, then allocation.
 
+``analyse`` reads the signals once (what the index caches); ``choose`` allocates a budget from
+them (per question, in milliseconds); ``select`` does both.
+
 ``detail="fast"`` stays on packet statistics (no video decoding); ``"full"`` adds motion vectors
 for codecs whose decoder exports them (H.264, MPEG-4 Part 2) and falls back to packets
 elsewhere, saying so in ``notes``. Audio is decoded in a thread alongside motion decoding.
@@ -28,25 +31,27 @@ from motus.frames import ExtractedFrame, extract
 from motus.motion import MotionStats, align, read_tier1
 from motus.novelty import BytesMode, NoveltyWeights, tier0_novelty, tier1_novelty
 from motus.packets import VideoPackets, read_tier0
-from motus.probe import probe
+from motus.probe import MediaInfo, probe
 from motus.transcript import Transcript, load_transcript, relevance, semantic_shifts
 
 Detail = Literal["fast", "full"]
+F64 = npt.NDArray[np.float64]
+BOOL = npt.NDArray[np.bool_]
 
 
-@dataclass(frozen=True)
-class Selection:
+@dataclass(frozen=True, kw_only=True)
+class Analysis:
     path: Path
+    media: MediaInfo
     width: int
     height: int
+    detail: Detail
     packets: VideoPackets
     motion: MotionStats | None
     audio: AudioSignals | None
     transcript: Transcript | None
     change_points: list[ChangePoint]  # audio and semantic, deduplicated: the extra boundaries
-    novelty: npt.NDArray[np.float64]
-    allocation: Allocation
-    query: str | None = None
+    novelty: F64
     timings_s: dict[str, float] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
 
@@ -55,26 +60,30 @@ class Selection:
         return 1 if self.motion is not None and self.motion.has_motion_vectors else 0
 
 
-def select(
+@dataclass(frozen=True, kw_only=True)
+class Selection(Analysis):
+    allocation: Allocation
+    query: str | None = None
+
+
+def analyse(
     path: str | Path,
-    budget: int,
     *,
     detail: Detail = "full",
     mode: BytesMode = "raw",
     workers: int = 4,
     weights: NoveltyWeights = NoveltyWeights(),
-    config: AllocatorConfig = AllocatorConfig(),
     audio: bool = True,
     audio_config: AudioConfig = AudioConfig(),
     subtitles: str | Path | None = None,
-    query: str | None = None,
-    query_weight: float = 1.0,
-) -> Selection:
+    merge_s: float = AllocatorConfig().merge_s,
+) -> Analysis:
     p = Path(path)
     timings: dict[str, float] = {}
     notes: list[str] = []
     t = time.perf_counter()
-    info = probe(p).video
+    media = probe(p)
+    info = media.video
     packets = read_tier0(p, audio=False).video
     timings["tier0"] = time.perf_counter() - t
 
@@ -111,45 +120,133 @@ def select(
     transcript = load_transcript(p, subtitles)
     shifts = semantic_shifts(transcript) if transcript is not None else []
     timings["transcript"] = time.perf_counter() - t
-    points = dedupe((signals.change_points if signals is not None else []) + shifts, config.merge_s)
+    points = dedupe((signals.change_points if signals is not None else []) + shifts, merge_s)
 
     t = time.perf_counter()
     if motion is not None:
         novelty = tier1_novelty(packets, align(packets, motion), mode=mode, weights=weights)
     else:
         novelty = tier0_novelty(packets, mode=mode, weights=weights)
+    timings["novelty"] = time.perf_counter() - t
+    return Analysis(
+        path=p,
+        media=media,
+        width=info.width,
+        height=info.height,
+        detail=detail,
+        packets=packets,
+        motion=motion,
+        audio=signals,
+        transcript=transcript,
+        change_points=points,
+        novelty=novelty,
+        timings_s=timings,
+        notes=notes,
+    )
+
+
+def choose(
+    t: F64,
+    novelty: F64,
+    budget: int,
+    *,
+    keyframe: BOOL,
+    hidden: BOOL,
+    change_points: list[ChangePoint],
+    transcript: Transcript | None,
+    source_long_side: int | None,
+    query: str | None = None,
+    query_weight: float = 1.0,
+    t0: float | None = None,
+    t1: float | None = None,
+    config: AllocatorConfig = AllocatorConfig(),
+    notes: list[str] | None = None,
+) -> Allocation:
+    """Allocate ``budget`` frames within ``[t0, t1]`` from cached signals."""
+    eligible = ~hidden
+    if t0 is not None:
+        eligible &= t >= t0
+    if t1 is not None:
+        eligible &= t <= t1
     weight = None
     if query:
         if transcript is None:
-            notes.append("query given but there is no transcript: query reweighting skipped")
+            if notes is not None:
+                notes.append("query given but there is no transcript: query reweighting skipped")
         else:
-            weight = 1.0 + query_weight * relevance(transcript, query, packets.t)
-    allocation = allocate(
-        packets.t,
+            weight = 1.0 + query_weight * relevance(transcript, query, t)
+    return allocate(
+        t,
         novelty,
         budget,
-        keyframe=packets.key,
-        eligible=~packets.hidden,
-        extra_boundaries_s=np.asarray([c.t for c in points], dtype=np.float64),
+        keyframe=keyframe,
+        eligible=eligible,
+        extra_boundaries_s=np.asarray([c.t for c in change_points], dtype=np.float64),
         segment_weight=weight,
-        source_long_side=max(info.width, info.height) or None,
+        source_long_side=source_long_side,
         config=config,
     )
-    timings["allocate"] = time.perf_counter() - t
+
+
+def select(
+    path: str | Path,
+    budget: int,
+    *,
+    detail: Detail = "full",
+    mode: BytesMode = "raw",
+    workers: int = 4,
+    weights: NoveltyWeights = NoveltyWeights(),
+    config: AllocatorConfig = AllocatorConfig(),
+    audio: bool = True,
+    audio_config: AudioConfig = AudioConfig(),
+    subtitles: str | Path | None = None,
+    query: str | None = None,
+    query_weight: float = 1.0,
+) -> Selection:
+    a = analyse(
+        path,
+        detail=detail,
+        mode=mode,
+        workers=workers,
+        weights=weights,
+        audio=audio,
+        audio_config=audio_config,
+        subtitles=subtitles,
+        merge_s=config.merge_s,
+    )
+    notes = list(a.notes)
+    t = time.perf_counter()
+    allocation = choose(
+        a.packets.t,
+        a.novelty,
+        budget,
+        keyframe=a.packets.key,
+        hidden=a.packets.hidden,
+        change_points=a.change_points,
+        transcript=a.transcript,
+        source_long_side=max(a.width, a.height) or None,
+        query=query,
+        query_weight=query_weight,
+        config=config,
+        notes=notes,
+    )
+    timings = {**a.timings_s, "allocate": time.perf_counter() - t}
     return Selection(
-        p,
-        info.width,
-        info.height,
-        packets,
-        motion,
-        signals,
-        transcript,
-        points,
-        novelty,
-        allocation,
-        query,
-        timings,
-        notes,
+        path=a.path,
+        media=a.media,
+        width=a.width,
+        height=a.height,
+        detail=a.detail,
+        packets=a.packets,
+        motion=a.motion,
+        audio=a.audio,
+        transcript=a.transcript,
+        change_points=a.change_points,
+        novelty=a.novelty,
+        timings_s=timings,
+        notes=notes,
+        allocation=allocation,
+        query=query,
     )
 
 

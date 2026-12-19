@@ -12,7 +12,8 @@ Speech recognition is the fallback when none of these exist; it is not part of t
 Semantic change points use lexical cohesion (TextTiling): TF-IDF vectors of the words spoken in
 the ``window_s`` before and after each cue; where their similarity dips, the topic likely
 changed. The master doc suggests sentence embeddings (bge-small); lexical cohesion needs no
-model download and is the v0.1 method. Query relevance is BM25 over ~15 s windows.
+model download and is the v0.1 method. Query relevance and search are BM25 over ~5 s windows
+(``WINDOW_S``): short enough to point at the moment, long enough to hold a sentence.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from motus.audio import ChangePoint
 
 F64 = npt.NDArray[np.float64]
 
+WINDOW_S = 5.0
 TEXT_CODECS = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"}
 _TS = r"(?:\d+:)?\d{1,2}:\d{2}[,.]\d{1,3}"
 _CUE_TIMES = re.compile(rf"^\s*({_TS})\s*-->\s*({_TS})")
@@ -223,7 +225,7 @@ class Window:
     words: list[str] = field(repr=False)
 
 
-def windows(tr: Transcript, size_s: float = 15.0) -> list[Window]:
+def windows(tr: Transcript, size_s: float = WINDOW_S) -> list[Window]:
     """Consecutive cues grouped into windows of about ``size_s``."""
     out: list[Window] = []
     group: list[Cue] = []
@@ -263,7 +265,7 @@ class Moment:
     text: str
 
 
-def search(tr: Transcript, query: str, top_k: int = 5, size_s: float = 15.0) -> list[Moment]:
+def search(tr: Transcript, query: str, top_k: int = 5, size_s: float = WINDOW_S) -> list[Moment]:
     """Transcript windows ranked by BM25 against ``query``; only windows that match."""
     ws = windows(tr, size_s)
     scores = bm25([w.words for w in ws], tokens(query))
@@ -271,10 +273,9 @@ def search(tr: Transcript, query: str, top_k: int = 5, size_s: float = 15.0) -> 
     return [Moment(ws[i].t0, ws[i].t1, round(float(scores[i]), 4), ws[i].text) for i in order]
 
 
-def relevance(tr: Transcript, query: str, times: F64, size_s: float = 5.0) -> F64:
+def relevance(tr: Transcript, query: str, times: F64, size_s: float = WINDOW_S) -> F64:
     """Per time, the BM25 score of the transcript window around it against ``query``, scaled so
-    the best window is 1 (0 everywhere when nothing matches). Windows are short (5 s) so the
-    weight lands near the words; ``search`` uses longer ones to return readable context."""
+    the best window is 1 (0 everywhere when nothing matches)."""
     ws = windows(tr, size_s)
     scores = bm25([w.words for w in ws], tokens(query))
     out = np.zeros(times.size)

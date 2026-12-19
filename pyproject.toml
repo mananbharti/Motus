@@ -25,10 +25,10 @@ dependencies = [
     "av>=14.0",
     "numpy>=1.26",
     "pillow>=10.0",
+    "mcp>=2.3,<3",
 ]
 
 [project.optional-dependencies]
-mcp = ["mcp>=1.9"]
 asr = ["faster-whisper>=1.1"]
 bench = [
     "pandas>=2.2",
@@ -37,6 +37,7 @@ bench = [
 
 [project.scripts]
 motus = "motus.cli:main"
+motus-mcp = "motus.server:main"
 
 [dependency-groups]
 dev = [

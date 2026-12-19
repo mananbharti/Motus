@@ -107,3 +107,14 @@ def test_cli_frames(clip, tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
     assert main(["frames", str(clip("vp9_webm")), "--budget", "4"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["signal_tier"] == 0 and "packet statistics only" in out["notes"][0]
+
+
+def test_cli_index_and_overview(clip, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:  # type: ignore[no-untyped-def]
+    cache = str(tmp_path / "cache")
+    assert main(["index", str(clip("h264_mp4")), "--cache", cache]) == 0
+    facts = json.loads(capsys.readouterr().out)
+    assert len(facts["video_id"]) == 16 and facts["detail"] == "fast"
+    assert main(["overview", facts["video_id"], "--cache", cache, "--rows", "3"]) == 0
+    ov = json.loads(capsys.readouterr().out)
+    assert ov["video_id"] == facts["video_id"] and len(ov["segments"]) <= 3
+    assert main(["overview", "0123456789abcdef", "--cache", cache]) == 2

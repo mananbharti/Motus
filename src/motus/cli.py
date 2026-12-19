@@ -1,4 +1,4 @@
-"""Command line: ``motus probe``, ``tier0``, ``tier1`` and ``frames``.
+"""Command line: ``motus probe``, ``tier0``, ``tier1``, ``frames``, ``index`` and ``overview``.
 
 More subcommands (index, overview, frames, analyze) land with the allocator and the index.
 """
@@ -173,6 +173,28 @@ def _frames(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
+def _index(args: argparse.Namespace) -> dict[str, object]:
+    from motus.index import index_video
+    from motus.server import _index_facts
+
+    ix = index_video(
+        args.file, detail=args.detail, cache=args.cache, force=args.force, subtitles=args.subtitles
+    )
+    return _index_facts(ix)
+
+
+def _overview(args: argparse.Namespace) -> dict[str, object]:
+    from pathlib import Path
+
+    from motus.index import index_video, load_index
+
+    if Path(args.video).is_file():
+        ix = index_video(args.video, cache=args.cache)
+    else:
+        ix = load_index(args.video, args.cache)
+    return ix.overview(args.rows)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog=CLI_NAME, description=f"{PROJECT_NAME} {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -215,6 +237,18 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--query", help="question to weight the transcript-relevant moments")
     f.add_argument("--query-weight", type=float, default=1.0)
     f.set_defaults(fn=_frames)
+    ix = sub.add_parser("index", help="analyse a video into the cache (what index_video does)")
+    ix.add_argument("file")
+    ix.add_argument("--detail", choices=["fast", "full"], default="fast")
+    ix.add_argument("--subtitles", help="subtitle file (.srt/.vtt) to use as the transcript")
+    ix.add_argument("--cache", help="cache directory (default: $MOTUS_CACHE or ~/.cache/motus)")
+    ix.add_argument("--force", action="store_true", help="re-analyse even if cached")
+    ix.set_defaults(fn=_index)
+    ov = sub.add_parser("overview", help="the text layer for a video_id or a file")
+    ov.add_argument("video", help="video_id from `index`, or a video file")
+    ov.add_argument("--rows", type=int, help="segments to show (default: by duration)")
+    ov.add_argument("--cache", help="cache directory (default: $MOTUS_CACHE or ~/.cache/motus)")
+    ov.set_defaults(fn=_overview)
     args = ap.parse_args(argv)
     try:
         out = args.fn(args)
