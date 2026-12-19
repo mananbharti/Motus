@@ -308,7 +308,7 @@ class Motus(Method):
             if self.config.tier_by == "spatial":
                 rank = [float(ix.spatial[f.index]) for f in frames]
             cost = req.model.tier_cost(*ix.size)
-            frames = fit_tokens(frames, req.token_cap, cost, ladder, rank)
+            frames = fit_tokens(frames, req.token_cap, cost, ladder, rank, fill=True)
         prep = float(ix.meta["timings_s"].get("index", 0.0))
         plan = tuple((f.t, f.tier) for f in frames)
         return Plan(plan, prep, time.perf_counter() - start, tuple(notes))

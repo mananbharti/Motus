@@ -118,6 +118,29 @@ def test_grid_cost_and_fit_tokens() -> None:
     assert [f.t for f in tiny] == [0.0, 1.0] and {f.tier for f in tiny} == {224}
 
 
+def test_fit_tokens_fill_spends_what_is_left_on_the_top_ranked() -> None:
+    g = GridCost("g", cell=32, min_tokens=4, max_tokens=4096, extra=2)
+    cost = g.tier_cost(1280, 720)
+    ladder = (224, 448, 896)
+    frames = [
+        Frame(t=float(i), index=i, tier=tier, novelty=0.0, segment=0)
+        for i, tier in enumerate([224, 448, 448, 448])
+    ]
+    rank = [0.1, 5.0, 1.0, 2.0]  # frame 1 is the most detailed
+    cap = 4 * cost(448)  # matched tokens: four frames at the middle tier
+    assert fit_tokens(frames, cap, cost, ladder, rank) == frames  # under the cap: unchanged
+    filled = fit_tokens(frames, cap, cost, ladder, rank, fill=True)
+    spent = sum(cost(f.tier) for f in filled)
+    assert spent <= cap
+    # what is left after any further step up would pass the cap
+    for f in filled:
+        up = [x for x in ladder if x > f.tier]
+        assert not up or spent + cost(up[0]) - cost(f.tier) > cap
+    assert filled[0].tier == 448  # the one step that fits: the flat frame back to the middle
+    wide = fit_tokens(frames, 2 * cap, cost, ladder, rank, fill=True)
+    assert wide[1].tier == 896  # given room, the most detailed frame gets the top rung
+
+
 def test_fit_grid_recovers_a_known_model() -> None:
     truth = GridCost("q", cell=32, min_tokens=8, max_tokens=1024, extra=2)
     measured = [(w, h, truth.tokens(w, h)) for w, h in costs.SIZES]

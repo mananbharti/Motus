@@ -122,7 +122,9 @@ uv run python -m bench.score bench/results/videomme-dev-qwen3vl-2b-none-frames
 
 `--subtitles sampled` puts the cues shown at each method's frames in the prompt (lmms-eval's
 "sampled" mode), and only then may selectors read subtitles. `--match tokens` gives every method
-the visual tokens of N frames at 448 px instead of N frames. `--plan-only` measures selection
+the visual tokens of N frames at 448 px instead of N frames; MOTUS variants fit their tiers to
+that cap, lowering the least important frames when over it and raising the most important when
+under it. `--plan-only` measures selection
 without a VLM. The `mpdecimate` baseline reimplements FFmpeg's rule in NumPy, because PyAV's
 FFmpeg build lacks the filter, so its timing is not FFmpeg's.
 

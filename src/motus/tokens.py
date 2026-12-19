@@ -56,6 +56,7 @@ def fit_tokens(
     cost: Callable[[int], int],
     ladder: Sequence[int],
     rank: Sequence[float] | None = None,
+    fill: bool = False,
 ) -> list[Frame]:
     """Lower tiers, lowest ``rank`` first, until ``frames`` cost at most ``cap`` tokens.
 
@@ -63,6 +64,10 @@ def fit_tokens(
     size); ``rank`` defaults to each frame's novelty (pass the spatial detail when tiers follow
     it). Each step takes the lowest-ranked frame at the largest tier in use one rung down;
     frames are dropped (lowest rank first, keeping one) only once all sit on the lowest rung.
+
+    With ``fill``, tokens left under the cap are spent too: the highest-ranked frame whose next
+    rung still fits goes up one rung, again and again, so the set ends as close to the cap as
+    the rungs allow without passing it.
     """
     rungs = sorted(set(ladder) | {f.tier for f in frames})
     r = [f.novelty for f in frames] if rank is None else list(rank)
@@ -81,4 +86,13 @@ def fit_tokens(
             total -= cost(tier.pop(i))
         else:
             break
+    while fill and total <= cap:
+        for i in reversed(keep):  # highest rank first
+            up = [x for x in rungs if x > tier[i]]
+            if up and total + cost(up[0]) - cost(tier[i]) <= cap:
+                total += cost(up[0]) - cost(tier[i])
+                tier[i] = up[0]
+                break
+        else:
+            break  # no frame can go up a rung within the cap
     return [replace(frames[i], tier=tier[i]) for i in sorted(tier)]
