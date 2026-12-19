@@ -1,8 +1,11 @@
 """Fetch benchmark data and models.
 
 python -m bench.data splits              # select subsets, write bench/splits/*.json
-python -m bench.data videos --root data  # fetch the selected videos (+ Video-MME subtitles)
-python -m bench.data models --root models
+python -m bench.data fetch               # run the staged plan (bench/data/plan.py) until done
+python -m bench.data fetch --only qwen3vl-2b videomme-dev-short
+python -m bench.data status              # bytes on disk per stage
+python -m bench.data videos --root data  # every selected video, dev split first
+python -m bench.data models --models models
 """
 
 from __future__ import annotations
@@ -12,20 +15,32 @@ import json
 import logging
 from pathlib import Path
 
-from bench.data import datasets, models
+from bench.data import datasets, models, plan
 
 
 def main() -> None:
     p = argparse.ArgumentParser(prog="python -m bench.data")
-    p.add_argument("what", choices=["splits", "videos", "models"])
-    p.add_argument("--root", type=Path, default=Path("data"))
+    p.add_argument("what", choices=["splits", "fetch", "status", "videos", "models"])
+    p.add_argument("--root", type=Path, default=Path("data"), help="dataset directory")
+    p.add_argument("--models", type=Path, default=Path("models"), help="model directory")
     p.add_argument("--dataset", choices=["videomme", "egoschema", "all"], default="all")
-    p.add_argument("--workers", type=int, default=6)
+    p.add_argument("--only", nargs="+", choices=list(plan.STAGES), help="fetch: these stages")
+    p.add_argument("--workers", type=int, default=2)
     a = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
+    if a.what == "fetch":
+        stages = [plan.STAGES[n] for n in a.only] if a.only else list(plan.PLAN)
+        skipped = plan.run(stages, a.root, a.models, a.workers)
+        if skipped:
+            raise SystemExit(f"stages skipped after integrity failures: {skipped}")
+        return
+    if a.what == "status":
+        for row in plan.status(a.root, a.models):
+            print(json.dumps(row))
+        return
     if a.what == "models":
-        models.fetch_models(a.root)
+        models.fetch_models(a.models)
         return
     wanted = ["videomme", "egoschema"] if a.dataset == "all" else [a.dataset]
     for name in wanted:

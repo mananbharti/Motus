@@ -1,4 +1,4 @@
-"""Command line: ``motus probe FILE`` and ``motus tier0 FILE``.
+"""Command line: ``motus probe FILE``, ``motus tier0 FILE`` and ``motus tier1 FILE``.
 
 More subcommands (index, overview, frames, analyze) land with the allocator and the index.
 """
@@ -51,6 +51,52 @@ def _tier0(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
+def _nan_median(values: np.ndarray) -> float | None:
+    finite = values[np.isfinite(values)]
+    return round(float(np.median(finite)), 3) if finite.size else None
+
+
+def _tier1(args: argparse.Namespace) -> dict[str, object]:
+    from motus.motion import align, read_tier1
+    from motus.novelty import NoveltyWeights, tier1_novelty
+    from motus.packets import read_tier0
+
+    packets = read_tier0(args.file, audio=False, max_seconds=args.max_seconds).video
+    m = read_tier1(args.file, packets=packets, workers=args.workers, max_seconds=args.max_seconds)
+    weights = NoveltyWeights(mv_spread=args.spread_weight)
+    nov = tier1_novelty(packets, align(packets, m), mode=args.mode, weights=weights)
+    top = np.argsort(nov)[::-1][: args.top]
+    notes = []
+    if not m.has_motion_vectors:
+        notes.append(f"{m.codec}: the decoder exports no motion vectors; novelty uses packets only")
+    if m.fallback:
+        notes.append(f"chunked decoding abandoned ({m.fallback}); decoded in one pass")
+    if m.error:
+        notes.append(m.error)
+    return {
+        "codec": m.codec,
+        "resolution": f"{m.width}x{m.height}",
+        "frames": m.n,
+        "duration_s": round(m.duration_s, 3),
+        "motion_vectors": m.has_motion_vectors,
+        "qp": m.has_qp,
+        "median": {
+            "mv_mean_px": _nan_median(m.mv_mean),
+            "mv_p95_px": _nan_median(m.mv_p95),
+            "mv_zero": _nan_median(m.mv_zero),
+            "mv_spread_px": _nan_median(m.mv_spread),
+            "qp": _nan_median(m.qp),
+        },
+        "workers": m.workers,
+        "chunks": m.chunks,
+        "elapsed_s": round(m.elapsed_s, 3),
+        "x_realtime": round(m.x_realtime, 1),
+        "novelty_mode": args.mode,
+        "top_novelty_s": [round(float(packets.t[i]), 3) for i in sorted(top)],
+        "notes": notes,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog=CLI_NAME, description=f"{PROJECT_NAME} {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -69,6 +115,14 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("--max-seconds", type=float)
     t.add_argument("--no-audio", action="store_true")
     t.set_defaults(fn=_tier0)
+    m = sub.add_parser("tier1", help="motion-vector and QP statistics and full novelty")
+    m.add_argument("file")
+    m.add_argument("--mode", choices=["raw", "per_type", "per_type_detrended"], default="raw")
+    m.add_argument("--workers", type=int, default=4, help="concurrent single-threaded decoders")
+    m.add_argument("--spread-weight", type=float, default=0.0, help="weight of the MV spread term")
+    m.add_argument("--top", type=int, default=10)
+    m.add_argument("--max-seconds", type=float)
+    m.set_defaults(fn=_tier1)
     args = ap.parse_args(argv)
     try:
         out = args.fn(args)

@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from bench.data.remote import ZipMember, download, extract_member, list_zip
+from bench.data.remote import IntegrityError, ZipMember, download, extract_member, list_zip
 
 log = logging.getLogger("bench.data")
 
@@ -113,21 +113,35 @@ def zip_index(ds: Dataset, root: Path) -> dict[str, ZipMember]:
     return members
 
 
-def fetch_videos(ds: Dataset, root: Path, ids: list[str], workers: int = 6) -> None:
+MAX_INTEGRITY_FAILURES = 2  # then skip the video rather than re-download it forever
+
+
+def _integrity_log(ds: Dataset, root: Path) -> Path:
+    return root / ds.name / "integrity_failures.json"
+
+
+def fetch_videos(ds: Dataset, root: Path, ids: list[str], workers: int = 2) -> None:
+    """Fetch the given videos, smallest first. Raises ``RuntimeError`` if any failed this pass."""
     index = zip_index(ds, root)
     missing = [i for i in ids if i not in index]
     if missing:
         raise KeyError(f"{len(missing)} ids not found in {ds.name} archives, e.g. {missing[:3]}")
-    todo = sorted(ids, key=lambda i: index[i].file_size)  # small files first: early coverage
-    total = sum(index[i].file_size for i in todo)
-    log.info("%s: %d videos, %.1f GB", ds.name, len(todo), total / 1e9)
-    done_bytes, t0 = 0, time.monotonic()
+    bad_path = _integrity_log(ds, root)
+    bad: dict[str, int] = json.loads(bad_path.read_text()) if bad_path.exists() else {}
+    skipped = sorted(i for i in ids if bad.get(i, 0) >= MAX_INTEGRITY_FAILURES)
+    if skipped:
+        log.error(
+            "%s: skipping %d videos that failed integrity twice: %s", ds.name, len(skipped), skipped
+        )
+    todo = sorted((i for i in ids if i not in skipped), key=lambda i: index[i].compress_size)
+    total = sum(index[i].compress_size for i in todo)
+    log.info("%s: %d videos, %.2f GB", ds.name, len(todo), total / 1e9)
+    fetched, t0 = 0, time.monotonic()
     videos = root / ds.name / "videos"
 
-    def one(vid: str) -> tuple[str, int]:
+    def one(vid: str) -> int:
         m = index[vid]
-        fetched = extract_member(ds.url(m.archive), m, videos / Path(m.name).name)
-        return vid, fetched
+        return extract_member(ds.url(m.archive), m, videos / Path(m.name).name)
 
     failures: list[str] = []
     with ThreadPoolExecutor(workers) as ex:
@@ -135,31 +149,38 @@ def fetch_videos(ds: Dataset, root: Path, ids: list[str], workers: int = 6) -> N
         for n, fut in enumerate(as_completed(futures), 1):
             vid = futures[fut]
             try:
-                fut.result()
-            except Exception as e:  # keep going; report at the end
+                fetched += fut.result()
+            except IntegrityError as e:
+                bad[vid] = bad.get(vid, 0) + 1
+                bad_path.write_text(json.dumps(bad, indent=1) + "\n")
                 failures.append(vid)
                 log.error("%s: %s", vid, e)
                 continue
-            done_bytes += index[vid].file_size
-            rate = done_bytes / max(1e-6, time.monotonic() - t0) / 1e6
+            except Exception as e:  # network trouble: keep going, the next pass resumes
+                failures.append(vid)
+                log.error("%s: %s", vid, e)
+                continue
+            rate = fetched / max(1e-6, time.monotonic() - t0) / 1e3
             log.info(
-                "%s %d/%d  %.1f/%.1f GB  %.1f MB/s",
+                "%s %d/%d  fetched %.1f MB this pass  %.1f KB/s",
                 ds.name,
                 n,
                 len(todo),
-                done_bytes / 1e9,
-                total / 1e9,
+                fetched / 1e6,
                 rate,
             )
     if failures:
-        raise RuntimeError(f"{len(failures)} videos failed: {failures[:5]}")
+        raise RuntimeError(
+            f"{len(failures)} of {len(todo)} {ds.name} videos failed: {failures[:5]}"
+        )
 
 
 def fetch_videomme_subtitles(root: Path) -> None:
     archive = root / "videomme" / "subtitle.zip"
-    download(VIDEOMME.url(VIDEOMME_SUBTITLES), archive)
-    with zipfile.ZipFile(archive) as z:
-        z.extractall(root / "videomme" / "subtitles")
+    out = root / "videomme" / "subtitles"
+    if download(VIDEOMME.url(VIDEOMME_SUBTITLES), archive) or not out.exists():
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(out)
 
 
 def prepare_videomme(root: Path) -> dict[str, list[str]]:

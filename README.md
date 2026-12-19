@@ -20,7 +20,9 @@ project. The name is a working name and may change.
 | Frame types (I/P/B) parsed from packet headers, no decoding: H.264, HEVC, VP9, AV1, MPEG-4 Part 2, MPEG-2 | working; tested against decoder-reported types on synthetic encodes |
 | Codec capability detection (motion vectors, QP) on the actual file | working, tested |
 | Novelty v0: packet bytes + keyframes, robust z-scores | working, tested; weights not yet fitted |
-| Tier 1 motion vectors, allocator, frame extraction, audio, index, MCP server | not built yet |
+| Tier 1: per-frame motion-vector mean, p95, near-zero fraction and spread, plus mean QP | working, tested; chunked parallel decoding checked identical to one sequential pass |
+| Full novelty (motion terms + bytes + keyframes) | working, tested; weights not yet fitted |
+| Allocator, frame extraction, audio, index, MCP server | not built yet |
 
 ## Codec support (measured)
 
@@ -45,12 +47,31 @@ On an Intel Core i7-14650HX, a 10-minute 1080p30 H.264 clip (NVENC, B-frames, AA
 realtime. The file was in the OS page cache; cold-disk and real-footage numbers will replace
 this. Reproduce with `python scripts/gate_p0.py VIDEO`.
 
+## Tier 1 speed
+
+Motion vectors need a real decode. Measured on the same CPU with 4 decoders, median of 3 runs,
+each result checked identical to a single sequential pass (`python scripts/gate_p1.py VIDEO`):
+
+| Footage | Tier 1 speed |
+|---|---|
+| 5 real Video-MME clips, 1280x720 H.264 (30-95 s) | 82x to 175x realtime |
+| 3 real Video-MME clips, 640x360 H.264 | 257x to 276x realtime |
+| Synthetic 10-minute 1920x1080 H.264 | 41x realtime |
+
+The master doc's bar is 3x realtime at 1080p. No real 1080p clip has been measured yet.
+
+FFmpeg's frame-threaded H.264 decoder exported wrong motion vectors for some B-frames, and
+different ones on each run, in our tests (3 to 15 of 192 frames on a B-frame clip; none with one
+thread). MOTUS therefore never uses frame threading for this pass: it splits the file at
+keyframes and decodes the chunks concurrently, each single-threaded.
+
 ## Try it (development install)
 
 ```
 uv sync --extra bench
 uv run motus probe clip.mp4 --detect
 uv run motus tier0 clip.mp4 --mode per_type
+uv run motus tier1 clip.mp4 --mode per_type
 ```
 
 ## Research positioning

@@ -83,3 +83,13 @@ def test_cli_tier0_and_errors(clip, capsys: pytest.CaptureFixture[str]) -> None:
     assert out["frames"] == synth.FPS * synth.SECONDS and out["codec"] == "h264"
     assert main(["probe", "/nonexistent/clip.mp4"]) == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "input_not_found"
+
+
+def test_cli_tier1(clip, capsys: pytest.CaptureFixture[str]) -> None:  # type: ignore[no-untyped-def]
+    assert main(["tier1", str(clip("h264_mp4")), "--mode", "per_type", "--top", "5"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["motion_vectors"] and out["qp"] and out["chunks"] == 4 and not out["notes"]
+    assert len(out["top_novelty_s"]) == 5
+    assert main(["tier1", str(clip("hevc_mp4"))]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert not out["motion_vectors"] and "no motion vectors" in out["notes"][0]

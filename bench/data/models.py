@@ -14,11 +14,18 @@ log = logging.getLogger("bench.data")
 LOCK = Path(__file__).resolve().parents[1] / "models.lock.json"
 
 # (repo, file) pairs. Revisions and hashes are resolved once and frozen in models.lock.json.
+# Vision projectors are Qwen's own Q8_0 files: 0.4 GB smaller than F16 per model, which matters on
+# a slow link, and every frame sampler under comparison goes through the same encoder.
 MODELS: dict[str, list[tuple[str, str]]] = {
+    "qwen3vl-2b": [
+        ("Qwen/Qwen3-VL-2B-Instruct-GGUF", "Qwen3VL-2B-Instruct-Q4_K_M.gguf"),
+        ("Qwen/Qwen3-VL-2B-Instruct-GGUF", "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf"),
+    ],
     "qwen3vl-8b": [
         ("Qwen/Qwen3-VL-8B-Instruct-GGUF", "Qwen3VL-8B-Instruct-Q4_K_M.gguf"),
-        ("Qwen/Qwen3-VL-8B-Instruct-GGUF", "mmproj-Qwen3VL-8B-Instruct-F16.gguf"),
+        ("Qwen/Qwen3-VL-8B-Instruct-GGUF", "mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf"),
     ],
+    # A second model family; not in the default fetch plan while bandwidth is the constraint.
     "smolvlm2-2.2b": [
         ("ggml-org/SmolVLM2-2.2B-Instruct-GGUF", "SmolVLM2-2.2B-Instruct-Q8_0.gguf"),
         ("ggml-org/SmolVLM2-2.2B-Instruct-GGUF", "mmproj-SmolVLM2-2.2B-Instruct-f16.gguf"),
@@ -32,12 +39,17 @@ def _api(url: str) -> object:
         return json.loads(r.read())
 
 
-def resolve_lock() -> dict[str, list[dict[str, object]]]:
-    """Freeze repo revisions, sizes and SHA-256 hashes (from the Hub's LFS metadata)."""
-    if LOCK.exists():
-        return json.loads(LOCK.read_text())  # type: ignore[no-any-return]
-    lock: dict[str, list[dict[str, object]]] = {}
-    for key, files in MODELS.items():
+def resolve_lock(keys: list[str] | None = None) -> dict[str, list[dict[str, object]]]:
+    """Freeze repo revisions, sizes and SHA-256 hashes (from the Hub's LFS metadata).
+
+    Entries already in the lock are never re-resolved; new keys are added to it.
+    """
+    lock: dict[str, list[dict[str, object]]] = json.loads(LOCK.read_text()) if LOCK.exists() else {}
+    wanted = [k for k in (keys or list(MODELS)) if k not in lock]
+    if not wanted:
+        return lock
+    for key in wanted:
+        files = MODELS[key]
         entries = []
         for repo, name in files:
             info = _api(f"https://huggingface.co/api/models/{repo}")
@@ -59,7 +71,7 @@ def resolve_lock() -> dict[str, list[dict[str, object]]]:
 
 
 def fetch_models(root: Path, keys: list[str] | None = None) -> None:
-    lock = resolve_lock()
+    lock = resolve_lock(keys)
     for key in keys or list(lock):
         for e in lock[key]:
             url = f"https://huggingface.co/{e['repo']}/resolve/{e['revision']}/{e['file']}"

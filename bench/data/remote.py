@@ -26,8 +26,15 @@ from typing import TypeVar
 log = logging.getLogger("bench.data")
 
 USER_AGENT = "motus-bench/0.1"
-CHUNK = 1 << 20
+CHUNK = 1 << 20  # local file I/O
+NET_CHUNK = 64 * 1024  # network reads: a dropped link loses at most this much
+TIMEOUT = 60.0  # seconds without a byte before a connection counts as stalled
 T = TypeVar("T")
+
+
+class IntegrityError(ValueError):
+    """Fetched bytes failed a size, CRC-32 or SHA-256 check. Not retried automatically: on a
+    metered link a silent re-download loop would be expensive."""
 
 
 def _request(
@@ -57,15 +64,51 @@ def resolve(url: str) -> tuple[str, int]:
     """Follow redirects with a HEAD request; return (final URL, content length)."""
 
     def go() -> tuple[str, int]:
-        with urllib.request.urlopen(_request(url, method="HEAD"), timeout=60) as r:
+        with urllib.request.urlopen(_request(url, method="HEAD"), timeout=TIMEOUT) as r:
             return r.url, int(r.headers["Content-Length"])
 
     return retry(go, f"HEAD {url}")
 
 
+def _open(url: str, start: int | None = None, end: int | None = None) -> http.client.HTTPResponse:
+    """Open ``url``, insisting on a 206 reply when a non-zero range start was asked for."""
+    r: http.client.HTTPResponse = urllib.request.urlopen(_request(url, start, end), timeout=TIMEOUT)
+    if start and r.status != 206:
+        r.close()
+        raise OSError(f"server ignored the Range header (HTTP {r.status})")
+    return r
+
+
+@dataclass
+class _Counter:
+    n: int = 0
+
+
+def _append_range(part: Path, url: str, offset: int, total: int, fetched: _Counter) -> None:
+    """Append to ``part`` until it holds bytes ``[offset, offset + total)`` of ``url``.
+
+    Resumes from the current length of ``part`` and adds every byte written to ``fetched``, even
+    when the connection drops. Raises ``OSError`` if it ends early, so the caller's retry
+    resumes from there.
+    """
+    have = part.stat().st_size if part.exists() else 0
+    if have > total:
+        part.unlink()
+        have = 0
+    if have == total:
+        return
+    with _open(url, offset + have, offset + total - 1) as r, part.open("ab") as f:
+        while block := r.read(NET_CHUNK):
+            f.write(block)
+            fetched.n += len(block)
+    have = part.stat().st_size
+    if have != total:
+        raise OSError(f"connection closed at {have} of {total} bytes")
+
+
 def read_range(url: str, start: int, length: int) -> bytes:
     def go() -> bytes:
-        with urllib.request.urlopen(_request(url, start, start + length - 1), timeout=120) as r:
+        with _open(url, start, start + length - 1) as r:
             data: bytes = r.read()
         if len(data) != length:
             raise OSError(f"short read: wanted {length} bytes, got {len(data)}")
@@ -75,9 +118,9 @@ def read_range(url: str, start: int, length: int) -> bytes:
 
 
 class RangeFile(io.RawIOBase):
-    """Read-only, seekable view of a remote file, fetched in cached 256 KiB blocks."""
+    """Read-only, seekable view of a remote file, fetched in cached 64 KiB blocks."""
 
-    BLOCK = 256 * 1024
+    BLOCK = 64 * 1024
 
     def __init__(self, url: str) -> None:
         super().__init__()
@@ -161,69 +204,64 @@ def _crc_of_file(path: Path) -> int:
     return crc
 
 
+def _data_start(url: str, m: ZipMember) -> int:
+    header = read_range(url, m.header_offset, 30)
+    sig, *_, name_len, extra_len = struct.unpack("<IHHHHHIIIHH", header)
+    if sig != 0x04034B50:
+        raise OSError(f"{m.name}: bad local header signature {sig:#x}")
+    return int(m.header_offset + 30 + name_len + extra_len)
+
+
+def _finish_member(raw: Path, m: ZipMember, dest: Path) -> None:
+    """Inflate (or adopt) the member's raw bytes locally, verifying size and CRC-32."""
+    crc, size = 0, 0
+    if m.compress_type == zipfile.ZIP_STORED:
+        crc, size = _crc_of_file(raw), raw.stat().st_size
+        out = raw
+    else:
+        out = dest.with_name(dest.name + ".part")
+        inflater = zlib.decompressobj(-15)
+        with raw.open("rb") as src, out.open("wb") as f:
+            while block := src.read(CHUNK):
+                data = inflater.decompress(block)
+                f.write(data)
+                crc, size = zlib.crc32(data, crc), size + len(data)
+            data = inflater.flush()
+            f.write(data)
+            crc, size = zlib.crc32(data, crc), size + len(data)
+    if size != m.file_size or crc != m.crc:
+        out.unlink(missing_ok=True)
+        raw.unlink(missing_ok=True)
+        raise IntegrityError(
+            f"{m.name}: integrity check failed (size {size}/{m.file_size}, "
+            f"crc {crc:#010x}/{m.crc:#010x}); partial data discarded"
+        )
+    out.rename(dest)
+    raw.unlink(missing_ok=True)
+
+
 def extract_member(zip_url: str, m: ZipMember, dest: Path) -> int:
-    """Stream one zip member to ``dest``; resumes stored members. Returns bytes fetched."""
+    """Fetch one zip member into ``dest``, verified by size and CRC-32. Returns bytes fetched.
+
+    The member's compressed bytes go to ``<dest>.zpart`` with byte-range resume, so a dropped
+    connection costs at most one network read, deflated members included; inflation and the
+    integrity check then run locally.
+    """
     if dest.exists() and dest.stat().st_size == m.file_size:
         return 0
     if m.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
         raise ValueError(f"{m.name}: unsupported compression type {m.compress_type}")
-    url, _ = resolve(zip_url)
-    header = read_range(url, m.header_offset, 30)
-    sig, *_, name_len, extra_len = struct.unpack("<IHHHHHIIIHH", header)
-    if sig != 0x04034B50:
-        raise ValueError(f"{m.name}: bad local header signature {sig:#x}")
-    data_start = m.header_offset + 30 + name_len + extra_len
-    part = dest.with_name(dest.name + ".part")
     dest.parent.mkdir(parents=True, exist_ok=True)
-
-    have = part.stat().st_size if part.exists() else 0
-    if m.compress_type != zipfile.ZIP_STORED or have > m.file_size:
-        have = 0  # deflated members restart from zero
-    crc = _crc_of_file(part) if have else 0
-    fetched = 0
-
-    def stream() -> None:
-        nonlocal crc, have, fetched
-        if have >= m.compress_size:
-            return
-        inflater = zlib.decompressobj(-15) if m.compress_type == zipfile.ZIP_DEFLATED else None
-        req = _request(url, data_start + have, data_start + m.compress_size - 1)
-        with urllib.request.urlopen(req, timeout=120) as r, part.open("ab" if have else "wb") as f:
-            while block := r.read(CHUNK):
-                fetched += len(block)
-                out = inflater.decompress(block) if inflater else block
-                f.write(out)
-                crc = zlib.crc32(out, crc)
-                if inflater is None:
-                    have += len(block)
-            if inflater is not None:
-                tail = inflater.flush()
-                f.write(tail)
-                crc = zlib.crc32(tail, crc)
-                have = m.compress_size
+    raw = dest.with_name(dest.name + ".zpart")
+    fetched = _Counter()
 
     def attempt() -> None:
-        nonlocal crc, have
-        try:
-            stream()
-        except Exception:
-            if m.compress_type == zipfile.ZIP_STORED and part.exists():
-                have = part.stat().st_size  # resume from what reached the disk
-                crc = _crc_of_file(part)
-            else:
-                have, crc = 0, 0
-            raise
+        url, _ = resolve(zip_url)  # signed CDN URLs expire: resolve again on every attempt
+        _append_range(raw, url, _data_start(url, m), m.compress_size, fetched)
 
-    retry(attempt, f"extract {m.name}")
-    size = part.stat().st_size
-    if size != m.file_size or (crc & 0xFFFFFFFF) != m.crc:
-        part.unlink(missing_ok=True)
-        raise OSError(
-            f"{m.name}: integrity check failed (size {size}/{m.file_size}, "
-            f"crc {crc & 0xFFFFFFFF:#x}/{m.crc:#x})"
-        )
-    part.rename(dest)
-    return fetched
+    retry(attempt, f"fetch {m.name}")
+    _finish_member(raw, m, dest)
+    return fetched.n
 
 
 def sha256_of(path: Path) -> str:
@@ -244,27 +282,17 @@ def download(url: str, dest: Path, sha256: str | None = None, size: int | None =
         return 0
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
-    fetched = 0
+    fetched = _Counter()
 
     def attempt() -> None:
-        nonlocal fetched
-        have = part.stat().st_size if part.exists() else 0
         final_url, total = resolve(url)
-        if have >= total:
-            return
-        with (
-            urllib.request.urlopen(_request(final_url, have if have else None), timeout=120) as r,
-            part.open("ab" if have else "wb") as f,
-        ):
-            while block := r.read(CHUNK):
-                f.write(block)
-                fetched += len(block)
+        if size is not None and total != size:
+            raise IntegrityError(f"{dest.name}: server reports {total} bytes, expected {size}")
+        _append_range(part, final_url, 0, total, fetched)
 
     retry(attempt, f"download {dest.name}")
-    if size is not None and part.stat().st_size != size:
-        raise OSError(f"{dest.name}: size {part.stat().st_size} != expected {size}")
     if sha256 is not None and (got := sha256_of(part)) != sha256:
         part.unlink(missing_ok=True)
-        raise OSError(f"{dest.name}: sha256 {got} != expected {sha256}")
+        raise IntegrityError(f"{dest.name}: sha256 {got} != expected {sha256}; file discarded")
     part.rename(dest)
-    return fetched
+    return fetched.n

@@ -16,6 +16,9 @@ Packet bytes can be normalised three ways (``BytesMode``):
 - ``per_type_detrended``: ``per_type`` after subtracting a slow per-type trend (block medians
   over ``detrend_s`` seconds), which removes bitrate drift from rate control.
 ``raw`` is the default until the dev split shows otherwise (ablation target).
+
+Motion-vector statistics are always centred per picture type (``motion_signal``): a vector spans
+the distance to its reference, so P-frames that follow B-frames report several frames' motion.
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ import numpy as np
 import numpy.typing as npt
 
 from motus.bitstream import FrameType
+from motus.motion import AlignedMotion
 from motus.packets import VideoPackets
 
 F64 = npt.NDArray[np.float64]
@@ -61,20 +65,43 @@ def _block_trend(t: F64, y: F64, block_s: float) -> F64:
     return np.asarray(np.interp(t, centers, medians), dtype=np.float64)
 
 
+def _picture_groups(packets: VideoPackets) -> npt.NDArray[np.int64]:
+    groups = np.array(packets.ftype, dtype=np.int64)
+    groups[packets.hidden] = 100  # hidden reference frames form their own group
+    return groups
+
+
+def _centre(y: F64) -> F64:
+    ok = np.isfinite(y)
+    return y - np.median(y[ok]) if ok.any() else y
+
+
 def bytes_signal(packets: VideoPackets, mode: BytesMode = "raw", detrend_s: float = 10.0) -> F64:
     """Normalised log packet size per frame, in presentation order."""
     logb = np.log(np.maximum(packets.size, 1).astype(np.float64))
     if mode == "raw":
         return robust_z(logb)
-    groups = packets.ftype.astype(np.int64).copy()
-    groups[packets.hidden] = 100  # hidden reference frames form their own group
+    groups = _picture_groups(packets)
     resid = np.empty_like(logb)
     for g in np.unique(groups):
         m = groups == g
         y = logb[m]
         if mode == "per_type_detrended":
             y = y - _block_trend(packets.t[m], y, detrend_s)
-        resid[m] = y - np.median(y)
+        resid[m] = _centre(y)
+    return robust_z(resid)
+
+
+def motion_signal(values: F64, packets: VideoPackets) -> F64 | None:
+    """Robust z of a Tier 1 statistic aligned to ``packets``, centred per picture type with one
+    pooled scale. NaN (no vectors, e.g. intra frames) stays NaN; None if no frame has a value."""
+    if not np.isfinite(values).any():
+        return None
+    groups = _picture_groups(packets)
+    resid = np.full_like(values, np.nan)
+    for g in np.unique(groups):
+        m = groups == g
+        resid[m] = _centre(values[m])
     return robust_z(resid)
 
 
@@ -86,6 +113,13 @@ class NoveltyWeights:
     mv_p95: float = 0.5
     log_bytes: float = 1.0
     boundary: float = 0.5
+    # Not in the doc's formula. Localised action (one object moving in a static shot) barely
+    # moves the mean or p95 but shows up as spread. Off until the dev split says otherwise.
+    mv_spread: float = 0.0
+
+    @property
+    def total(self) -> float:
+        return self.mv_mean + self.mv_p95 + self.log_bytes + self.boundary + self.mv_spread
 
 
 def novelty(
@@ -94,6 +128,7 @@ def novelty(
     boundary: npt.NDArray[np.bool_] | None,
     mv_mean_z: F64 | None = None,
     mv_p95_z: F64 | None = None,
+    mv_spread_z: F64 | None = None,
     weights: NoveltyWeights = NoveltyWeights(),
 ) -> F64:
     """Combine the available signals. Every given array must have one value per frame."""
@@ -102,6 +137,8 @@ def novelty(
         terms.append((weights.mv_mean, mv_mean_z))
     if mv_p95_z is not None:
         terms.append((weights.mv_p95, mv_p95_z))
+    if mv_spread_z is not None and weights.mv_spread > 0:
+        terms.append((weights.mv_spread, mv_spread_z))
     if bytes_z is not None:
         terms.append((weights.log_bytes, bytes_z))
     if boundary is not None:
@@ -111,7 +148,7 @@ def novelty(
     n = terms[0][1].size
     if any(arr.size != n for _, arr in terms):
         raise ValueError("all signals must have one value per frame")
-    total = weights.mv_mean + weights.mv_p95 + weights.log_bytes + weights.boundary
+    total = weights.total
     present = sum(w for w, _ in terms)
     scale = total / present if present > 0 else 1.0
     out = np.zeros(n, dtype=np.float64)
@@ -126,3 +163,22 @@ def tier0_novelty(
     """Novelty from packet statistics alone: bytes plus the keyframe indicator."""
     boundary = packets.key | (packets.ftype == FrameType.I)
     return novelty(bytes_z=bytes_signal(packets, mode), boundary=boundary, weights=weights)
+
+
+def tier1_novelty(
+    packets: VideoPackets,
+    motion: AlignedMotion,
+    mode: BytesMode = "raw",
+    weights: NoveltyWeights = NoveltyWeights(),
+) -> F64:
+    """The doc's full formula: motion-vector terms when the decoder exported vectors, packet
+    bytes and the keyframe indicator always. Falls back to Tier 0 weighting when no vectors."""
+    boundary = packets.key | (packets.ftype == FrameType.I)
+    return novelty(
+        bytes_z=bytes_signal(packets, mode),
+        boundary=boundary,
+        mv_mean_z=motion_signal(motion.mv_mean, packets),
+        mv_p95_z=motion_signal(motion.mv_p95, packets),
+        mv_spread_z=motion_signal(motion.mv_spread, packets) if weights.mv_spread > 0 else None,
+        weights=weights,
+    )
