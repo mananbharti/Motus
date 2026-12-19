@@ -46,18 +46,33 @@ def _request(
     return urllib.request.Request(url, headers=headers, method=method)
 
 
-def retry(fn: Callable[[], T], what: str, attempts: int = 6) -> T:
-    """Call ``fn`` with exponential backoff on network errors."""
-    for i in range(attempts):
+def retry(
+    fn: Callable[[], T], what: str, attempts: int = 6, progress: Callable[[], int] | None = None
+) -> T:
+    """Call ``fn`` with exponential backoff on network errors.
+
+    With ``progress`` (a count of bytes fetched), a failure after the count moved does not count
+    toward ``attempts``: ``fn`` is resumed a second later. Only ``attempts`` failures in a row
+    with no byte fetched give up, so a long download over a link that drops every few minutes
+    keeps going for as long as each connection makes headway.
+    """
+    misses = 0
+    mark = progress() if progress is not None else 0
+    while True:
         try:
             return fn()
         except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as e:
-            if i == attempts - 1:
+            if progress is not None and (now := progress()) > mark:
+                log.warning("%s dropped (%s) after %d new bytes; resuming", what, e, now - mark)
+                mark, misses = now, 0
+                time.sleep(1.0)
+                continue
+            misses += 1
+            if misses >= attempts:
                 raise
-            wait = min(60.0, 2.0**i)
-            log.warning("%s failed (%s); retry %d/%d in %.0fs", what, e, i + 1, attempts - 1, wait)
+            wait = min(60.0, 2.0 ** (misses - 1))
+            log.warning("%s failed (%s); retry %d/%d in %.0fs", what, e, misses, attempts - 1, wait)
             time.sleep(wait)
-    raise AssertionError("unreachable")
 
 
 def resolve(url: str) -> tuple[str, int]:
@@ -84,6 +99,9 @@ class _Counter:
     n: int = 0
 
 
+TOTAL = _Counter()  # every byte any fetch in this process wrote: lets a caller see headway
+
+
 def _append_range(part: Path, url: str, offset: int, total: int, fetched: _Counter) -> None:
     """Append to ``part`` until it holds bytes ``[offset, offset + total)`` of ``url``.
 
@@ -101,6 +119,7 @@ def _append_range(part: Path, url: str, offset: int, total: int, fetched: _Count
         while block := r.read(NET_CHUNK):
             f.write(block)
             fetched.n += len(block)
+            TOTAL.n += len(block)
     have = part.stat().st_size
     if have != total:
         raise OSError(f"connection closed at {have} of {total} bytes")
@@ -259,7 +278,7 @@ def extract_member(zip_url: str, m: ZipMember, dest: Path) -> int:
         url, _ = resolve(zip_url)  # signed CDN URLs expire: resolve again on every attempt
         _append_range(raw, url, _data_start(url, m), m.compress_size, fetched)
 
-    retry(attempt, f"fetch {m.name}")
+    retry(attempt, f"fetch {m.name}", progress=lambda: fetched.n)
     _finish_member(raw, m, dest)
     return fetched.n
 
@@ -290,7 +309,7 @@ def download(url: str, dest: Path, sha256: str | None = None, size: int | None =
             raise IntegrityError(f"{dest.name}: server reports {total} bytes, expected {size}")
         _append_range(part, final_url, 0, total, fetched)
 
-    retry(attempt, f"download {dest.name}")
+    retry(attempt, f"download {dest.name}", progress=lambda: fetched.n)
     if sha256 is not None and (got := sha256_of(part)) != sha256:
         part.unlink(missing_ok=True)
         raise IntegrityError(f"{dest.name}: sha256 {got} != expected {sha256}; file discarded")

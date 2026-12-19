@@ -183,3 +183,58 @@ def test_plan_is_well_formed() -> None:
         i for i, n in enumerate(names) if "-test" in n
     )
     assert names.index("qwen3vl-2b") < names.index("qwen3vl-8b")
+
+
+def test_download_keeps_resuming_while_bytes_flow(
+    server: tuple[_Server, str], tmp_path: Path
+) -> None:
+    srv, base = server
+    data = _payload(200_000, 4)
+    (srv.root / "m.gguf").write_bytes(data)
+    srv.drops = [10_000] * 12  # twice as many drops as retry attempts, each after some bytes
+    before = remote.TOTAL.n
+    dest = tmp_path / "m.gguf"
+    got = remote.download(f"{base}/m.gguf", dest, hashlib.sha256(data).hexdigest(), len(data))
+    assert got == len(data) and dest.read_bytes() == data
+    assert [s for _, s in srv.gets] == [10_000 * i for i in range(13)]
+    assert remote.TOTAL.n - before == len(data)
+
+
+def test_retry_gives_up_only_on_failures_without_progress(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(remote.time, "sleep", lambda s: None)
+    count = remote._Counter()
+    calls: list[int] = []
+
+    def flaky() -> None:
+        calls.append(1)
+        if len(calls) <= 10:
+            count.n += 5  # some bytes, then the link drops
+        raise OSError("link down")
+
+    with pytest.raises(OSError):
+        remote.retry(flaky, "x", attempts=6, progress=lambda: count.n)
+    assert len(calls) == 16  # 10 drops with headway, then 6 in a row without
+    calls.clear()
+    with pytest.raises(OSError):
+        remote.retry(flaky, "x", attempts=6)  # without a progress count: 6 calls, as before
+    assert len(calls) == 6
+
+
+def test_plan_backoff_resets_after_progress(monkeypatch: pytest.MonkeyPatch) -> None:
+    moved = iter([False, False, True, False])
+    sleeps: list[float] = []
+
+    def fake(stage: plan.Stage, *args: object) -> None:
+        step = next(moved, None)
+        if step is None:
+            return
+        if step:
+            remote.TOTAL.n += 1
+        raise OSError("link down")
+
+    monkeypatch.setattr(plan, "run_stage", fake)
+    monkeypatch.setattr(plan.time, "sleep", sleeps.append)
+    assert plan.run([plan.Stage("a", "videos")], Path("d"), Path("m")) == []
+    assert sleeps == [30.0, 60.0, 30.0, 60.0]  # doubling, back to 30 s after a moving attempt

@@ -16,7 +16,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from bench.data import datasets, models
+from bench.data import datasets, models, remote
 from bench.data.remote import IntegrityError
 
 log = logging.getLogger("bench.data")
@@ -98,6 +98,7 @@ def run(
         delay = 30.0
         while True:
             log.info("stage %s: start", stage.name)
+            before = remote.TOTAL.n
             try:
                 run_stage(stage, data_root, models_root, workers)
             except IntegrityError as e:
@@ -105,6 +106,8 @@ def run(
                 skipped.append(stage.name)
                 break
             except TRANSIENT as e:
+                if remote.TOTAL.n > before:
+                    delay = 30.0  # bytes were flowing: the link is up, so come back soon
                 log.warning("stage %s: %s; retrying in %.0f s", stage.name, e, delay)
                 time.sleep(delay)
                 delay = min(max_delay, delay * 2)
