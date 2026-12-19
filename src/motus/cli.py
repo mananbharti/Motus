@@ -197,7 +197,7 @@ def _overview(args: argparse.Namespace) -> dict[str, object]:
     from motus.index import index_video, load_index
 
     if Path(args.video).is_file():
-        ix = index_video(args.video, cache=args.cache)
+        ix = index_video(args.video, cache=args.cache, asr=args.whisper_model)
     else:
         ix = load_index(args.video, args.cache)
     return ix.overview(args.rows)
@@ -270,6 +270,7 @@ def main(argv: list[str] | None = None) -> int:
     ov.add_argument("video", help="video_id from `index`, or a video file")
     ov.add_argument("--rows", type=int, help="segments to show (default: by duration)")
     ov.add_argument("--cache", help="cache directory (default: $MOTUS_CACHE or ~/.cache/motus)")
+    ov.add_argument("--whisper-model", default="base", help=WHISPER_HELP)
     ov.set_defaults(fn=_overview)
     args = ap.parse_args(argv)
     try:
