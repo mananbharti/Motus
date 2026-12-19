@@ -5,6 +5,8 @@ Default layout (8 s, 24 fps, 320x180, fixed 2 s GOP, encoder scene-cut detection
     3-5 s  texture B panning 2 px/frame          (hard cut at 3.0 s)
     5-8 s  static texture C, a square moves 6.0-6.5 s  (hard cut at 5.0 s)
 Audio (when requested): 440 Hz tone 0-3 s, silence 3-5 s, 880 Hz tone 5-8 s.
+
+``soundtrack()`` is a separate 20 s audio-only scene with known acoustic events (SOUND_EVENTS).
 """
 
 from __future__ import annotations
@@ -68,8 +70,74 @@ def _audio_track(sample_rate: int = 48000, seconds: int = SECONDS) -> np.ndarray
     return (0.3 * tone).astype(np.float32)
 
 
+# speech-like 0-4 s, near-silence 4-6 s, speech-like 6-10 s, music-like 10-14 s (with a click at
+# 12 s), speech-like 14-20 s
+SOUND_EVENTS = [
+    ("pause_end", 6.0),
+    ("acoustic_change", 10.0),
+    ("sound_event", 12.0),
+    ("acoustic_change", 14.0),
+]
+
+
+def soundtrack(sample_rate: int = 44100, seconds: float = 20.0, seed: int = 0) -> np.ndarray:
+    """Mono float32 audio with the events in SOUND_EVENTS."""
+    rng = np.random.default_rng(seed)
+    t = np.arange(int(sample_rate * seconds)) / sample_rate
+    f0 = 140 * (1 + 0.03 * np.sin(2 * np.pi * 0.7 * t))
+    phase = 2 * np.pi * np.cumsum(f0) / sample_rate
+    voiced = sum(np.sin(k * phase) / k * (1.6 if 4 <= k <= 6 else 1.0) for k in range(1, 21))
+    syllables = (0.5 * (1 - np.cos(2 * np.pi * 4 * t))) ** 1.5
+    speech = (0.12 * voiced + 0.01 * rng.standard_normal(t.size)) * syllables
+    chord = sum(np.sin(2 * np.pi * f * t) for f in (220.0, 277.2, 329.6, 440.0))
+    band = np.fft.rfftfreq(t.size, 1 / sample_rate)
+    hiss = np.fft.irfft(
+        np.fft.rfft(rng.standard_normal(t.size)) * ((band > 4000) & (band < 6000)), n=t.size
+    )
+    music = 0.08 * chord + 0.1 * hiss / np.abs(hiss).max()
+    x = np.where(t < 4, speech, 0.0)
+    x = np.where((t >= 6) & (t < 10), speech, x)
+    x = np.where((t >= 10) & (t < 14), music, x)
+    x = np.where(t >= 14, speech, x)
+    x = x + 1.8e-4 * rng.standard_normal(t.size)  # a room-noise floor, about -75 dBFS
+    click = (t >= 12.0) & (t < 12.005)
+    x[click] += 0.9 * rng.standard_normal(int(click.sum()))
+    return np.clip(x, -1, 1).astype(np.float32)
+
+
+def encode_audio(
+    path: Path,
+    pcm: np.ndarray,
+    *,
+    sample_rate: int = 44100,
+    codec: str = "aac",
+    gaps: dict[float, float] | None = None,
+) -> Path:
+    """Write mono ``pcm``; ``gaps`` maps a time in the audio to seconds of timestamps skipped."""
+    with av.open(str(path), "w") as out:
+        s = out.add_stream(codec, rate=sample_rate)
+        s.codec_context.layout = "mono"
+        n = s.codec_context.frame_size or 1024
+        for k in range(0, pcm.size - n + 1, n):
+            skip = sum(d for at, d in (gaps or {}).items() if k >= at * sample_rate)
+            f = av.AudioFrame.from_ndarray(pcm[None, k : k + n], format="fltp", layout="mono")
+            f.sample_rate = sample_rate
+            f.pts = k + round(skip * sample_rate)
+            f.time_base = Fraction(1, sample_rate)
+            out.mux(s.encode(f))
+        out.mux(s.encode(None))
+    return path
+
+
 def encode(
-    path: Path, spec: Spec, *, w: int = W, h: int = H, fps: int = FPS, seconds: int = SECONDS
+    path: Path,
+    spec: Spec,
+    *,
+    w: int = W,
+    h: int = H,
+    fps: int = FPS,
+    seconds: int = SECONDS,
+    audio_offset_s: float = 0.0,
 ) -> Path:
     with av.open(str(path), "w") as out:
         vs = out.add_stream(spec.codec, rate=fps)
@@ -96,7 +164,7 @@ def encode(
             for k in range(0, pcm.size - n + 1, n):
                 af = av.AudioFrame.from_ndarray(pcm[None, k : k + n], format="fltp", layout="mono")
                 af.sample_rate = 48000
-                af.pts = k
+                af.pts = k + round(audio_offset_s * 48000)
                 af.time_base = Fraction(1, 48000)
                 out.mux(aus.encode(af))
             out.mux(aus.encode(None))

@@ -12,13 +12,17 @@ how the budget was spent.
    dense boundaries (a keyframe every few seconds) this step, not step 3, decides where frames go:
    every surviving segment then gets exactly one.
 3. Water-fill. Segment mass is the time integral of ``softplus(novelty)`` (novelty is a z-score
-   and can be negative; the doc leaves the transform open). Each segment gets at least one frame,
+   and can be negative; the doc leaves the transform open), plus ``boundary_bonus_s`` seconds of
+   the curve's median density for each extra boundary inside the segment (the doc's audio-boundary
+   bonus; it leaves the size open). Each segment gets at least one frame,
    the rest in proportion to ``mass ** alpha`` (``alpha=1`` proportional, ``0`` uniform), rounded
    by largest remainder so the counts sum exactly to the budget, and capped by what fits in the
    segment at ``min_spacing_s``.
 4. Pick frames. ``within="peaks"`` (the doc): highest-novelty frames at least ``min_spacing_s``
-   apart. ``within="stratified"``: the segment cut into equal parts, the peak of each part; it
-   trades some peak focus for coverage (an ablation target).
+   apart, with the frame at each extra boundary raised by ``boundary_pick_z`` so that where the
+   picture is flat, the moment the sound or topic changed is the one shown.
+   ``within="stratified"``: the segment cut into equal parts, the peak of each part; it trades
+   some peak focus for coverage (an ablation target).
 5. Tier. Within the chosen set, the top ``top_q`` by novelty get the largest tier, the bottom
    ``bottom_q`` the smallest, the rest the middle one; never above the source resolution.
 
@@ -48,6 +52,8 @@ class AllocatorConfig:
     max_segment_s: float = 60.0
     min_spacing_s: float = 0.25
     peak_z: float = 2.0  # novelty peaks above this become segment boundaries
+    boundary_bonus_s: float = 2.0  # mass per extra boundary, in seconds of median density
+    boundary_pick_z: float = 1.0  # preference for the frame at an extra boundary when picking
     within: Literal["peaks", "stratified"] = "peaks"
     tiers: tuple[int, int, int] = (224, 448, 896)  # longer side in pixels
     bottom_q: float = 0.3
@@ -125,6 +131,7 @@ def segment_bounds(
         ]
     ).astype(np.int64)
     cand = np.unique(cand[(cand > 0) & (cand < n)])
+    cand = cand[t[cand] <= t[-1] - config.merge_s]  # no sliver of a segment at the very end
     starts = [0]
     for i in cand:  # merge boundaries closer than merge_s, keeping the earlier one
         if t[i] - t[starts[-1]] >= config.merge_s:
@@ -270,6 +277,14 @@ def allocate(
 
     dt = np.diff(tt, append=tt[-1] + (np.median(np.diff(tt)) if tt.size > 1 else 1.0))
     density = softplus(nv) * dt
+    score = nv.copy()  # what picking ranks by
+    extra = np.asarray([] if extra_boundaries_s is None else extra_boundaries_s, dtype=np.float64)
+    inside = extra[(extra >= tt[0]) & (extra <= tt[-1])]
+    if inside.size:
+        at = np.clip(np.searchsorted(tt, inside), 0, tt.size - 1)
+        rate = float(np.median(softplus(nv)))  # mass per second at a typical frame
+        np.add.at(density, at, config.boundary_bonus_s * rate)
+        score[np.unique(at)] += config.boundary_pick_z
     if segment_weight is not None:
         density = density * np.nan_to_num(segment_weight[idx], nan=1.0)
     edges = [*starts, tt.size]
@@ -288,7 +303,7 @@ def allocate(
 
     picked: list[tuple[int, int]] = []  # (index into tt, segment)
     for s, (a, b) in enumerate(itertools.pairwise(edges)):
-        for i in _pick(tt[a:b], nv[a:b], int(counts[s]), config.min_spacing_s, config.within):
+        for i in _pick(tt[a:b], score[a:b], int(counts[s]), config.min_spacing_s, config.within):
             picked.append((a + i, s))
     picked.sort()
     sel = np.asarray([p for p, _ in picked], dtype=np.int64)

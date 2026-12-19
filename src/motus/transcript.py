@@ -1,0 +1,360 @@
+"""Transcripts: timed text for the text layer, semantic change points and query relevance.
+
+Sources, first found wins (master doc 5.4, with the plan's "subtitles before ASR"):
+
+1. a subtitle file the caller names;
+2. a sidecar next to the video: ``name.srt`` / ``name.vtt``, or ``name.<lang>.srt`` as yt-dlp
+   writes them;
+3. a text subtitle stream in the container (SubRip, WebVTT, ASS/SSA, mov_text).
+
+Speech recognition is the fallback when none of these exist; it is not part of this module.
+
+Semantic change points use lexical cohesion (TextTiling): TF-IDF vectors of the words spoken in
+the ``window_s`` before and after each cue; where their similarity dips, the topic likely
+changed. The master doc suggests sentence embeddings (bge-small); lexical cohesion needs no
+model download and is the v0.1 method. Query relevance is BM25 over ~15 s windows.
+"""
+
+from __future__ import annotations
+
+import html
+import itertools
+import math
+import re
+from collections import Counter
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+import av
+import numpy as np
+import numpy.typing as npt
+
+from motus import errors
+from motus.audio import ChangePoint
+
+F64 = npt.NDArray[np.float64]
+
+TEXT_CODECS = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"}
+_TS = r"(?:\d+:)?\d{1,2}:\d{2}[,.]\d{1,3}"
+_CUE_TIMES = re.compile(rf"^\s*({_TS})\s*-->\s*({_TS})")
+_TAG = re.compile(r"<[^>]*>|\{\\[^}]*\}")
+_WORD = re.compile(r"[^\W_]+(?:['\u2019][^\W_]+)?")
+_STOPWORDS = """a about above after again against all also am an and any are as at be because been
+    before being below between both but by can could did do does doing down during each few for
+    from further get got had has have having he her here hers herself him himself his how i if in
+    into is it its itself just know let like me more most my myself no nor not now of off oh ok
+    okay on once only or other our ours ourselves out over own really right same she should so
+    some such than that the their theirs them themselves then there these they this those
+    through to too um uh under until up us very was we were what when where which while who whom
+    why will with would yeah yes you your yours yourself yourselves going gonna want one two
+    thing things way well see said say look"""
+STOPWORDS = frozenset(_STOPWORDS.split())
+
+
+@dataclass(frozen=True)
+class Cue:
+    t0: float
+    t1: float
+    text: str
+
+
+@dataclass(frozen=True)
+class Transcript:
+    cues: tuple[Cue, ...]
+    source: str  # "file" | "sidecar" | "embedded" | "asr"
+    origin: str  # the file, or the stream, it came from
+    language: str | None = None
+    notes: tuple[str, ...] = ()
+
+    def between(self, t0: float | None = None, t1: float | None = None) -> list[Cue]:
+        """Cues overlapping ``[t0, t1)``."""
+        lo = -math.inf if t0 is None else t0
+        hi = math.inf if t1 is None else t1
+        return [c for c in self.cues if c.t1 > lo and c.t0 < hi]
+
+    def text(self, t0: float | None = None, t1: float | None = None) -> str:
+        return " ".join(c.text for c in self.between(t0, t1))
+
+    def to_json(self) -> dict[str, object]:
+        out = asdict(self)
+        out["cues"] = [[round(c.t0, 3), round(c.t1, 3), c.text] for c in self.cues]
+        return out
+
+    @classmethod
+    def from_json(cls, d: dict[str, Any]) -> Transcript:
+        cues = tuple(Cue(float(a), float(b), str(t)) for a, b, t in d["cues"])
+        lang = d.get("language")
+        notes = tuple(str(n) for n in d.get("notes", ()))
+        return cls(
+            cues, str(d["source"]), str(d["origin"]), None if lang is None else str(lang), notes
+        )
+
+
+def _seconds(ts: str) -> float:
+    parts = ts.replace(",", ".").split(":")
+    return sum(float(p) * 60**i for i, p in enumerate(reversed(parts)))
+
+
+def clean(text: str) -> str:
+    """Strip markup (HTML-like tags, VTT inline timestamps, ASS overrides) and entities."""
+    text = _TAG.sub("", text.replace("\\N", " ").replace("\\n", " "))
+    return " ".join(html.unescape(text).split())
+
+
+def parse_subtitles(text: str) -> list[Cue]:
+    """SubRip or WebVTT to cues, in time order.
+
+    Auto-generated captions (YouTube's rolling style) repeat the previous line in each cue; when
+    most cues do that, repeated lines are dropped so every word appears once."""
+    blocks = re.split(r"\n\s*\n", text.replace("\r\n", "\n").replace("\r", "\n").lstrip("﻿"))
+    raw: list[tuple[float, float, list[str]]] = []
+    for block in blocks:
+        lines = block.strip("\n").split("\n")
+        for k, line in enumerate(lines):
+            m = _CUE_TIMES.match(line)
+            if m:
+                body = [clean(x) for x in lines[k + 1 :]]
+                raw.append((_seconds(m.group(1)), _seconds(m.group(2)), [b for b in body if b]))
+                break
+    raw.sort(key=lambda r: r[0])
+    repeats = sum(1 for prev, cur in itertools.pairwise(raw) if set(prev[2]) & set(cur[2]))
+    rolling = len(raw) > 2 and repeats > 0.3 * (len(raw) - 1)
+    out: list[Cue] = []
+    prev_lines: set[str] = set()
+    for t0, t1, lines in raw:
+        keep = [x for x in lines if x not in prev_lines] if rolling else lines
+        prev_lines = set(lines)
+        if keep and t1 > t0:
+            out.append(Cue(t0, t1, " ".join(keep)))
+    return out
+
+
+def find_sidecar(video: Path) -> tuple[Path, str | None] | None:
+    """``name.srt``/``name.vtt`` first, then ``name.<lang>.srt``/``.vtt`` with English preferred;
+    returns the file and its language tag."""
+    stem = video.name[: -len(video.suffix)] if video.suffix else video.name
+    found = []
+    for p in video.parent.glob(re.sub(r"([*?\[\]])", r"[\1]", stem) + ".*"):
+        if p.suffix.lower() not in (".srt", ".vtt") or not p.is_file():
+            continue
+        middle = p.name[len(stem) + 1 : -len(p.suffix)]
+        if "." in middle:
+            continue  # name.part2.srt belongs to another video, name.part2.mp4
+        lang = middle or None
+        rank = 0 if lang is None else 1 if lang.lower().startswith("en") else 2
+        found.append((rank, p.name, p, lang))
+    if not found:
+        return None
+    _, _, path, lang = min(found)
+    return path, lang
+
+
+def read_subtitle_file(path: Path, source: str = "file", language: str | None = None) -> Transcript:
+    if not path.is_file():
+        raise errors.input_not_found(str(path))
+    raw = path.read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp1252", errors="replace")
+    cues = parse_subtitles(text)
+    notes = () if cues else (f"{path.name}: no cues found",)
+    return Transcript(tuple(cues), source, str(path), language, notes)
+
+
+def read_embedded(video: Path) -> Transcript | None:
+    """The first text subtitle stream (English preferred), or None."""
+    try:
+        container = av.open(str(video))
+    except av.FFmpegError as e:
+        raise errors.unreadable(str(video), str(e)) from e
+    with container:
+        streams = [s for s in container.streams.subtitles if s.codec_context.name in TEXT_CODECS]
+        if not streams:
+            return None
+        streams.sort(key=lambda s: 0 if (s.language or "").lower().startswith("en") else 1)
+        stream = streams[0]
+        origin = container.start_time / 1e6 if container.start_time is not None else 0.0
+        rows: list[tuple[float, float | None, str]] = []
+        for pkt in container.demux(stream):
+            if not pkt.size or pkt.pts is None or pkt.time_base is None:
+                continue
+            start = float(pkt.pts * pkt.time_base) - origin
+            dur = float(pkt.duration * pkt.time_base) if pkt.duration else None
+            parts = []
+            for rect in pkt.decode():
+                raw = getattr(rect, "dialogue", b"") or getattr(rect, "text", b"")
+                parts.append(raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw)
+            text = clean(" ".join(parts))
+            if text:
+                rows.append((start, dur, text))
+        rows.sort(key=lambda r: r[0])
+        cues = []
+        for k, (start, dur, text) in enumerate(rows):
+            end = start + dur if dur else rows[k + 1][0] if k + 1 < len(rows) else start + 2.0
+            cues.append(Cue(start, end, text))
+        name = f"stream {stream.index} ({stream.codec_context.name})"
+        return Transcript(tuple(cues), "embedded", name, stream.language)
+
+
+def load_transcript(video: str | Path, subtitles: str | Path | None = None) -> Transcript | None:
+    """The best transcript available without speech recognition, or None."""
+    v = Path(video)
+    if subtitles is not None:
+        return read_subtitle_file(Path(subtitles))
+    if not v.is_file():
+        raise errors.input_not_found(str(v))
+    side = find_sidecar(v)
+    if side is not None:
+        return read_subtitle_file(side[0], "sidecar", side[1])
+    return read_embedded(v)
+
+
+def tokens(text: str) -> list[str]:
+    return [w for w in _WORD.findall(text.lower()) if len(w) > 1 and w not in STOPWORDS]
+
+
+@dataclass(frozen=True)
+class Window:
+    t0: float
+    t1: float
+    text: str
+    words: list[str] = field(repr=False)
+
+
+def windows(tr: Transcript, size_s: float = 15.0) -> list[Window]:
+    """Consecutive cues grouped into windows of about ``size_s``."""
+    out: list[Window] = []
+    group: list[Cue] = []
+    for c in tr.cues:
+        if group and c.t1 - group[0].t0 > size_s:
+            text = " ".join(g.text for g in group)
+            out.append(Window(group[0].t0, group[-1].t1, text, tokens(text)))
+            group = []
+        group.append(c)
+    if group:
+        text = " ".join(g.text for g in group)
+        out.append(Window(group[0].t0, group[-1].t1, text, tokens(text)))
+    return out
+
+
+def bm25(docs: list[list[str]], query: list[str], k1: float = 1.2, b: float = 0.75) -> F64:
+    n = len(docs)
+    if n == 0 or not query:
+        return np.zeros(n)
+    df = Counter(w for d in docs for w in set(d))
+    avg = max(1e-9, sum(len(d) for d in docs) / n)
+    scores = np.zeros(n)
+    for i, d in enumerate(docs):
+        tf = Counter(d)
+        for w in set(query):
+            if tf[w]:
+                idf = math.log(1 + (n - df[w] + 0.5) / (df[w] + 0.5))
+                scores[i] += idf * tf[w] * (k1 + 1) / (tf[w] + k1 * (1 - b + b * len(d) / avg))
+    return scores
+
+
+@dataclass(frozen=True)
+class Moment:
+    t0: float
+    t1: float
+    score: float
+    text: str
+
+
+def search(tr: Transcript, query: str, top_k: int = 5, size_s: float = 15.0) -> list[Moment]:
+    """Transcript windows ranked by BM25 against ``query``; only windows that match."""
+    ws = windows(tr, size_s)
+    scores = bm25([w.words for w in ws], tokens(query))
+    order = [int(i) for i in np.argsort(-scores, kind="stable") if scores[i] > 0][:top_k]
+    return [Moment(ws[i].t0, ws[i].t1, round(float(scores[i]), 4), ws[i].text) for i in order]
+
+
+def relevance(tr: Transcript, query: str, times: F64, size_s: float = 5.0) -> F64:
+    """Per time, the BM25 score of the transcript window around it against ``query``, scaled so
+    the best window is 1 (0 everywhere when nothing matches). Windows are short (5 s) so the
+    weight lands near the words; ``search`` uses longer ones to return readable context."""
+    ws = windows(tr, size_s)
+    scores = bm25([w.words for w in ws], tokens(query))
+    out = np.zeros(times.size)
+    best = float(np.max(scores)) if ws else 0.0
+    if best <= 0:
+        return out
+    scores = scores / best
+    for w, s in zip(ws, scores, strict=True):
+        if s > 0:
+            span = (times >= w.t0 - 1.0) & (times < w.t1 + 1.0)  # the frames around the words
+            out[span] = np.maximum(out[span], s)
+    return out
+
+
+def semantic_shifts(
+    tr: Transcript,
+    *,
+    window_s: float = 30.0,
+    depth_z: float = 3.5,
+    min_tokens: int = 15,
+) -> list[ChangePoint]:
+    """Cue starts where the vocabulary before and after diverges more than usual (TextTiling).
+
+    For each cue start ``b``, cosine similarity of TF-IDF vectors of the words in
+    ``[b - window_s, b)`` and ``[b, b + window_s)``. At local minima, depth is how far similarity
+    climbs back on both sides. Every transcript has dips from word choice alone, so a shift is a
+    dip that is an outlier among all of them: robust z (median / MAD) of at least ``depth_z``,
+    kept at least ``window_s`` apart. On synthetic text, a real topic change scored 8 to 33 and
+    the deepest dip of single-topic text 1.3 to 2.0 (tests/test_transcript.py)."""
+    cues = [c for c in tr.cues if tokens(c.text)]
+    n = len(cues)
+    if n < 4:
+        return []
+    toks = [tokens(c.text) for c in cues]
+    vocab = {w: i for i, w in enumerate(sorted({w for t in toks for w in t}))}
+    counts = np.zeros((n, len(vocab)))
+    for row, words in enumerate(toks):
+        for w, k in Counter(words).items():
+            counts[row, vocab[w]] = k
+    df = (counts > 0).sum(axis=0)
+    weighted = counts * (np.log((1 + n) / (1 + df)) + 1.0)
+    prefix = np.vstack([np.zeros(len(vocab)), np.cumsum(weighted, axis=0)])
+    ntok = np.concatenate([[0], np.cumsum([len(words) for words in toks])])
+    starts = np.asarray([c.t0 for c in cues])
+    ends = np.maximum.accumulate(np.asarray([c.t1 for c in cues]))  # overlaps: keep it sorted
+    i = np.arange(1, n)
+    b = starts[i]
+    lo = np.searchsorted(ends, b - window_s, side="right")
+    lo = np.minimum(lo, i - 1)
+    hi = np.maximum(np.searchsorted(starts, b + window_s, side="left"), i + 1)
+    left, right = prefix[i] - prefix[lo], prefix[hi] - prefix[i]
+    dot = np.multiply(left, right).sum(axis=1)  # no BLAS: see motion._wsum
+    norm = np.sqrt(np.square(left).sum(axis=1) * np.square(right).sum(axis=1))
+    sim = np.where(norm > 0, dot / np.maximum(norm, 1e-12), 0.0)
+    ok = (ntok[i] - ntok[lo] >= min_tokens) & (ntok[hi] - ntok[i] >= min_tokens)
+    if ok.sum() < 3:
+        return []
+    s = sim[ok]
+    pos = i[ok]
+    depth = np.zeros(s.size)
+    for k in range(1, s.size - 1):
+        if s[k] < s[k - 1] and s[k] <= s[k + 1]:  # local minimum: climb both ways
+            a = k
+            while a > 0 and s[a - 1] >= s[a]:
+                a -= 1
+            c = k
+            while c < s.size - 1 and s[c + 1] >= s[c]:
+                c += 1
+            depth[k] = (s[a] - s[k]) + (s[c] - s[k])
+    dips = depth[depth > 0]
+    if dips.size < 3:
+        return []  # too little text to tell a shift from word choice
+    med = float(np.median(dips))
+    mad = float(np.median(np.abs(dips - med))) * 1.4826
+    z = (depth - med) / max(mad, 0.1 * med, 1e-3)
+    out: list[ChangePoint] = []
+    for k in np.argsort(-z, kind="stable"):
+        if depth[k] <= 0 or z[k] < depth_z:
+            break
+        at = float(starts[pos[k]])
+        if all(abs(at - c.t) >= window_s for c in out):
+            out.append(ChangePoint(at, "semantic_shift", round(float(z[k]), 2)))
+    return sorted(out, key=lambda c: c.t)

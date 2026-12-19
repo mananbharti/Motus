@@ -115,6 +115,10 @@ def _frames(args: argparse.Namespace) -> dict[str, object]:
         workers=args.workers,
         weights=NoveltyWeights(mv_spread=args.spread_weight),
         config=config,
+        audio=not args.no_audio,
+        subtitles=args.subtitles,
+        query=args.query,
+        query_weight=args.query_weight,
     )
     images = frames_for(sel, workers=args.workers)
     out_dir = Path(args.out) if args.out else None
@@ -148,6 +152,21 @@ def _frames(args: argparse.Namespace) -> dict[str, object]:
         "budget": args.budget,
         "segments": len(sel.allocation.segments),
         "tiers": sel.allocation.tier_counts(),
+        "audio": None
+        if sel.audio is None
+        else {
+            "codec": sel.audio.codec,
+            "active_fraction": round(float(sel.audio.active.mean()), 3) if sel.audio.n else 0.0,
+            "x_realtime": round(sel.audio.x_realtime, 1),
+        },
+        "transcript": None
+        if sel.transcript is None
+        else {
+            "source": sel.transcript.source,
+            "origin": sel.transcript.origin,
+            "cues": len(sel.transcript.cues),
+        },
+        "change_points": [[round(c.t, 3), c.kind, c.strength] for c in sel.change_points],
         "frames": frames,
         "timings_s": {k: round(v, 4) for k, v in sel.timings_s.items()},
         "notes": sel.notes,
@@ -191,6 +210,10 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--workers", type=int, default=4)
     f.add_argument("--out", help="directory for the images and manifest.json")
     f.add_argument("--format", choices=["JPEG", "PNG", "WEBP"], default="JPEG")
+    f.add_argument("--no-audio", action="store_true", help="ignore the soundtrack")
+    f.add_argument("--subtitles", help="subtitle file (.srt/.vtt) to use as the transcript")
+    f.add_argument("--query", help="question to weight the transcript-relevant moments")
+    f.add_argument("--query-weight", type=float, default=1.0)
     f.set_defaults(fn=_frames)
     args = ap.parse_args(argv)
     try:

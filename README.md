@@ -25,7 +25,12 @@ project. The name is a working name and may change.
 | Allocator: segments, water-filling over novelty mass, resolution tiers (master doc 5.5) | working, tested on synthetic curves; not yet evaluated on any benchmark |
 | Frame extraction at chosen times, in display geometry (pixel aspect, rotation) | working; tested bit-exact against sequential decoding, MP4 and MPEG-TS |
 | `motus frames`: file to chosen, extracted frames | working; a 95 s 720p clip takes 0.8 s end to end |
-| Audio, index and cache, MCP server, benchmark harness | not built yet |
+| Audio signals: sound activity, spectral flux, change points (pause ends, acoustic changes, sound events), no model needed | working; tested on synthetic soundtracks with known events, timestamp gaps and delayed audio in MP4, MPEG-TS and MKV; 425x to 577x realtime on 13 real clips |
+| Transcripts from subtitles: a given file, a sidecar (`name.srt`, `name.en.vtt`), or an embedded text stream | working, tested (SubRip, WebVTT, YouTube rolling captions, MKV); MP4 `mov_text` is read the same way but untested |
+| Semantic change points (lexical TextTiling) and query relevance (BM25) on the transcript | working, tested on synthetic transcripts; not yet evaluated on real speech |
+| Fusion: audio and semantic boundaries with the doc's audio-boundary bonus; query reweighting | working, tested end to end on synthetic clips; not yet evaluated on any benchmark |
+| Speech recognition (faster-whisper) | not built: its packages are not installed yet |
+| Index and cache, MCP server, benchmark harness | not built yet |
 
 ## Codec support (measured)
 
@@ -76,6 +81,7 @@ uv run motus probe clip.mp4 --detect
 uv run motus tier0 clip.mp4 --mode per_type
 uv run motus tier1 clip.mp4 --mode per_type
 uv run motus frames clip.mp4 --budget 16 --out frames/
+uv run motus frames lecture.mp4 --budget 16 --query "when is the proof finished?"
 ```
 
 ## Research positioning

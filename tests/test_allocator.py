@@ -164,3 +164,39 @@ def test_one_hour_allocation_is_fast() -> None:
     a = allocate(t, nov, 64, keyframe=key)
     assert len(a.frames) == 64
     assert time.perf_counter() - start < 0.5
+
+
+def test_extra_boundaries_add_the_bonus_mass() -> None:
+    t = np.arange(0, 120, 0.5)
+    nov = np.full(t.size, -0.5)
+    key = np.isin(t, np.arange(0, 120, 10.0))
+    cfg = AllocatorConfig(peak_z=99.0)
+    plain = allocate(t, nov, 24, keyframe=key, extra_boundaries_s=np.asarray([55.0]), config=cfg)
+    no_bonus = AllocatorConfig(peak_z=99.0, boundary_bonus_s=0.0)
+    flat = allocate(
+        t, nov, 24, keyframe=key, extra_boundaries_s=np.asarray([55.0]), config=no_bonus
+    )
+    seg = {s.t0: s for s in plain.segments}
+    seg0 = {s.t0: s for s in flat.segments}
+    assert 55.0 in seg and 55.0 in seg0  # the boundary opens a segment either way
+    rate = float(np.log1p(np.exp(-0.5)))  # softplus of the flat curve: its median density
+    assert seg[55.0].mass - seg0[55.0].mass == pytest.approx(2.0 * rate)
+    assert seg[55.0].frames >= seg0[55.0].frames
+
+
+def test_flat_segments_show_the_boundary_frame() -> None:
+    t = np.arange(0, 60, 0.2)
+    nov = np.zeros(t.size)
+    key = np.isin(np.round(t, 6), [10.0, 20.0, 30.0, 40.0, 50.0])
+    # 21.0 is within merge_s of the keyframe at 20 s: no segment of its own, but its frame wins
+    a = allocate(t, nov, 6, keyframe=key, extra_boundaries_s=np.asarray([21.0]))
+    assert any(abs(f.t - 21.0) < 1e-6 for f in a.frames)
+    b = allocate(t, nov, 6, keyframe=key)
+    assert not any(abs(f.t - 21.0) < 1e-6 for f in b.frames)
+
+
+def test_no_segment_sliver_at_the_end() -> None:
+    t = np.arange(0, 30, 0.1)
+    key = np.zeros(t.size, dtype=bool)
+    a = allocate(t, np.zeros(t.size), 4, keyframe=key, extra_boundaries_s=np.asarray([29.5]))
+    assert all(s.t0 < 29.0 for s in a.segments)
