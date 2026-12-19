@@ -1,4 +1,4 @@
-"""Command line: ``motus probe FILE``, ``motus tier0 FILE`` and ``motus tier1 FILE``.
+"""Command line: ``motus probe``, ``tier0``, ``tier1`` and ``frames``.
 
 More subcommands (index, overview, frames, analyze) land with the allocator and the index.
 """
@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 
 import numpy as np
 
@@ -97,6 +98,62 @@ def _tier1(args: argparse.Namespace) -> dict[str, object]:
     }
 
 
+def _frames(args: argparse.Namespace) -> dict[str, object]:
+    from pathlib import Path
+
+    from motus.allocator import AllocatorConfig
+    from motus.novelty import NoveltyWeights
+    from motus.pipeline import frames_for, select
+
+    start = time.perf_counter()
+    config = AllocatorConfig(alpha=args.alpha, within=args.within)
+    sel = select(
+        args.file,
+        args.budget,
+        detail=args.detail,
+        mode=args.mode,
+        workers=args.workers,
+        weights=NoveltyWeights(mv_spread=args.spread_weight),
+        config=config,
+    )
+    images = frames_for(sel, workers=args.workers)
+    out_dir = Path(args.out) if args.out else None
+    if out_dir is not None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    ext = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}[args.format]
+    frames = []
+    for i, (f, img) in enumerate(zip(sel.allocation.frames, images, strict=True)):
+        row: dict[str, object] = {
+            "t": round(img.t, 3),
+            "tier": f.tier,
+            "size": list(img.size),
+            "novelty": round(f.novelty, 3),
+            "segment": f.segment,
+        }
+        if out_dir is not None:
+            dest = out_dir / f"{i:03d}_{img.t:010.3f}s_{f.tier}.{ext}"
+            dest.write_bytes(img.encode(args.format))
+            row["path"] = str(dest)
+        frames.append(row)
+    sel.timings_s["total"] = time.perf_counter() - start
+    if out_dir is not None:
+        manifest = sel.allocation.manifest()
+        manifest["frames_written"] = frames
+        (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n")
+    return {
+        "file": str(sel.path),
+        "resolution": f"{sel.width}x{sel.height}",
+        "duration_s": round(sel.packets.duration_s, 3),
+        "signal_tier": sel.tier,
+        "budget": args.budget,
+        "segments": len(sel.allocation.segments),
+        "tiers": sel.allocation.tier_counts(),
+        "frames": frames,
+        "timings_s": {k: round(v, 4) for k, v in sel.timings_s.items()},
+        "notes": sel.notes,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog=CLI_NAME, description=f"{PROJECT_NAME} {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -123,6 +180,18 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--top", type=int, default=10)
     m.add_argument("--max-seconds", type=float)
     m.set_defaults(fn=_tier1)
+    f = sub.add_parser("frames", help="choose frames and resolutions, extract them")
+    f.add_argument("file")
+    f.add_argument("--budget", type=int, default=16, help="frames to choose")
+    f.add_argument("--detail", choices=["fast", "full"], default="full")
+    f.add_argument("--mode", choices=["raw", "per_type", "per_type_detrended"], default="raw")
+    f.add_argument("--alpha", type=float, default=0.7)
+    f.add_argument("--within", choices=["peaks", "stratified"], default="peaks")
+    f.add_argument("--spread-weight", type=float, default=0.0)
+    f.add_argument("--workers", type=int, default=4)
+    f.add_argument("--out", help="directory for the images and manifest.json")
+    f.add_argument("--format", choices=["JPEG", "PNG", "WEBP"], default="JPEG")
+    f.set_defaults(fn=_frames)
     args = ap.parse_args(argv)
     try:
         out = args.fn(args)

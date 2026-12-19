@@ -22,7 +22,10 @@ project. The name is a working name and may change.
 | Novelty v0: packet bytes + keyframes, robust z-scores | working, tested; weights not yet fitted |
 | Tier 1: per-frame motion-vector mean, p95, near-zero fraction and spread, plus mean QP | working, tested; chunked parallel decoding checked identical to one sequential pass |
 | Full novelty (motion terms + bytes + keyframes) | working, tested; weights not yet fitted |
-| Allocator, frame extraction, audio, index, MCP server | not built yet |
+| Allocator: segments, water-filling over novelty mass, resolution tiers (master doc 5.5) | working, tested on synthetic curves; not yet evaluated on any benchmark |
+| Frame extraction at chosen times, in display geometry (pixel aspect, rotation) | working; tested bit-exact against sequential decoding, MP4 and MPEG-TS |
+| `motus frames`: file to chosen, extracted frames | working; a 95 s 720p clip takes 0.8 s end to end |
+| Audio, index and cache, MCP server, benchmark harness | not built yet |
 
 ## Codec support (measured)
 
@@ -72,6 +75,7 @@ uv sync --extra bench
 uv run motus probe clip.mp4 --detect
 uv run motus tier0 clip.mp4 --mode per_type
 uv run motus tier1 clip.mp4 --mode per_type
+uv run motus frames clip.mp4 --budget 16 --out frames/
 ```
 
 ## Research positioning

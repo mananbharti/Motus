@@ -93,3 +93,17 @@ def test_cli_tier1(clip, capsys: pytest.CaptureFixture[str]) -> None:  # type: i
     assert main(["tier1", str(clip("hevc_mp4"))]) == 0
     out = json.loads(capsys.readouterr().out)
     assert not out["motion_vectors"] and "no motion vectors" in out["notes"][0]
+
+
+def test_cli_frames(clip, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:  # type: ignore[no-untyped-def]
+    out_dir = tmp_path / "frames"
+    args = ["frames", str(clip("h264_mp4")), "--budget", "6", "--out", str(out_dir)]
+    assert main(args) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["signal_tier"] == 1 and len(out["frames"]) == 6 and not out["notes"]
+    assert all(Path(f["path"]).is_file() for f in out["frames"])
+    assert json.loads((out_dir / "manifest.json").read_text())["allocated"] == 6
+    assert {"tier0", "tier1", "allocate", "extract", "total"} <= set(out["timings_s"])
+    assert main(["frames", str(clip("vp9_webm")), "--budget", "4"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["signal_tier"] == 0 and "packet statistics only" in out["notes"][0]

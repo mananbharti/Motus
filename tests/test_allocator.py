@@ -1,0 +1,166 @@
+"""Allocator: segmentation, merging, water-filling, frame picking and tiers."""
+
+from __future__ import annotations
+
+import itertools
+import time
+
+import numpy as np
+import pytest
+
+from motus.allocator import (
+    AllocatorConfig,
+    _merge_to,
+    allocate,
+    segment_bounds,
+    uniform,
+    water_fill,
+)
+
+
+def _cap(n: int, c: int = 10_000) -> np.ndarray:
+    return np.full(n, c, dtype=np.int64)
+
+
+@pytest.mark.parametrize(
+    ("weights", "budget", "capacity", "expected"),
+    [
+        ([1, 1, 2], 8, None, [2, 2, 4]),
+        ([1, 1, 1], 10, None, [4, 3, 3]),  # largest remainder; ties to the earlier segment
+        ([100, 1, 1], 3, None, [1, 1, 1]),  # the floor of one frame wins
+        ([10, 1], 10, [3, 100], [3, 7]),  # capacity caps, the rest moves on
+        ([1, 1], 50, [5, 5], [5, 5]),  # budget above capacity: everything that fits
+    ],
+)
+def test_water_fill(
+    weights: list[float], budget: int, capacity: list[int] | None, expected: list[int]
+) -> None:
+    w = np.asarray(weights, dtype=np.float64)
+    cap = _cap(w.size) if capacity is None else np.asarray(capacity, dtype=np.int64)
+    assert water_fill(w, budget, cap).tolist() == expected
+
+
+def test_water_fill_needs_merged_segments() -> None:
+    with pytest.raises(ValueError):
+        water_fill(np.ones(5), 3, _cap(5))
+
+
+def test_merge_absorbs_the_lowest_mass_segment_first() -> None:
+    # 1 (at 10) joins its lighter neighbour (at 20); then the 1 at 40 joins its only neighbour
+    starts, mass = _merge_to([0, 10, 20, 30, 40], [5.0, 1.0, 1.0, 9.0, 1.0], 3)
+    assert starts == [0, 10, 30] and mass == [5.0, 2.0, 10.0]
+    assert _merge_to([0, 5], [1.0, 2.0], 4) == ([0, 5], [1.0, 2.0])  # nothing to do
+
+
+def test_segments_merge_close_boundaries_and_split_long_ones() -> None:
+    t = np.arange(0, 200, 0.5)
+    key = np.zeros(t.size, dtype=bool)
+    key[[4, 5, 20]] = True  # at 2.0, 2.5 (closer than 1.5 s to 2.0: merged) and 10 s
+    starts = segment_bounds(t, np.zeros(t.size), key, None, AllocatorConfig())
+    s = t[starts]
+    assert s[0] == 0 and 2.0 in s and 2.5 not in s and 10.0 in s
+    lengths = np.diff(np.append(s, t[-1]))
+    assert lengths.max() <= 60.0 + 1e-9  # 190 s of static video split into <= 60 s pieces
+
+
+def test_novelty_peaks_and_extra_boundaries_open_segments() -> None:
+    t = np.arange(0, 30, 0.1)
+    nov = np.zeros(t.size)
+    nov[150] = 5.0  # a spike at 15 s
+    key = np.zeros(t.size, dtype=bool)
+    starts = segment_bounds(t, nov, key, np.asarray([22.0]), AllocatorConfig())
+    assert set(np.round(t[starts], 6)) == {0.0, 15.0, 22.0}
+
+
+def _curve(seconds: float = 120.0, fps: float = 30.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    t = np.arange(0, seconds, 1 / fps)
+    rng = np.random.default_rng(0)
+    nov = rng.normal(-0.5, 0.3, t.size)
+    nov[(t > 60) & (t < 70)] += 3.0  # an eventful ten seconds
+    key = np.zeros(t.size, dtype=bool)
+    key[:: int(2 * fps)] = True
+    return t, nov, key
+
+
+def test_allocation_spends_the_budget_and_follows_novelty() -> None:
+    t, nov, key = _curve()
+    a = allocate(t, nov, 16, keyframe=key)
+    ts = np.asarray([f.t for f in a.frames])
+    assert len(a.frames) == 16 and sum(s.frames for s in a.segments) == 16
+    assert (np.diff(ts) > 0).all()  # time order, no duplicates
+    in_event = ((ts > 60) & (ts < 70)).sum()
+    u = t[uniform(t, 16)]
+    assert in_event >= 4 and ((u > 60) & (u < 70)).sum() <= 2  # uniform: about 1.3
+
+
+@pytest.mark.parametrize(("alpha", "expected"), [(0.0, [10, 10]), (0.7, [5, 15]), (1.0, [3, 17])])
+def test_alpha_shapes_water_filling(alpha: float, expected: list[int]) -> None:
+    # Two 60 s segments (one keyframe at 60 s, no novelty peaks): quiet, then busy.
+    t = np.arange(0, 120, 0.5)
+    nov = np.where(t < 60, -1.0, 1.5)
+    key = t == 60.0
+    a = allocate(t, nov, 20, keyframe=key, config=AllocatorConfig(alpha=alpha, peak_z=99.0))
+    assert [s.frames for s in a.segments] == expected
+
+
+def test_min_spacing_within_segments() -> None:
+    t, nov, key = _curve()
+    for within in ("peaks", "stratified"):
+        a = allocate(t, nov, 64, keyframe=key, config=AllocatorConfig(within=within))
+        by_segment: dict[int, list[float]] = {}
+        for f in a.frames:
+            by_segment.setdefault(f.segment, []).append(f.t)
+        for times in by_segment.values():
+            assert all(b - a >= 0.25 - 1e-9 for a, b in itertools.pairwise(times))
+
+
+def test_tiers_follow_quantiles_and_never_upscale() -> None:
+    t, nov, key = _curve()
+    a = allocate(t, nov, 20, keyframe=key)
+    assert a.tier_counts() == {224: 6, 448: 12, 896: 2}  # bottom 30 %, top 10 %
+    top = max(a.frames, key=lambda f: f.novelty)
+    assert top.tier == 896
+    small = allocate(t, nov, 20, keyframe=key, source_long_side=320)
+    assert {f.tier for f in small.frames} <= {224, 320}
+
+
+def test_eligible_mask_and_edge_cases() -> None:
+    t, nov, key = _curve(10.0)
+    hidden = np.zeros(t.size, dtype=bool)
+    hidden[1::2] = True
+    a = allocate(t, nov, 8, keyframe=key, eligible=~hidden)
+    assert all(not hidden[f.index] for f in a.frames)
+    assert allocate(t, nov, 0).frames == []
+    assert allocate(np.zeros(0), np.zeros(0), 8).frames == []
+    few = allocate(t[:3], nov[:3], 50)  # 3 frames, 0.07 s apart: room for one at 0.25 s spacing
+    assert len(few.frames) == 1
+    with pytest.raises(ValueError):
+        allocate(t, nov[:-1], 8)
+
+
+def test_manifest_round_trips_to_json() -> None:
+    import json
+
+    t, nov, key = _curve()
+    m = allocate(t, nov, 8, keyframe=key).manifest()
+    assert json.loads(json.dumps(m))["allocated"] == 8
+
+
+def test_uniform_baseline() -> None:
+    t = np.arange(0, 100, 0.5)
+    idx = uniform(t, 10)
+    assert idx.size == 10
+    assert np.allclose(np.diff(t[idx]), 10.0, atol=0.5)
+
+
+def test_one_hour_allocation_is_fast() -> None:
+    # Gate P0 asks for < 50 ms on a 1-hour video; the bound here only catches regressions.
+    n = 30 * 3600
+    t = np.arange(n) / 30.0
+    nov = np.random.default_rng(1).standard_normal(n)
+    key = np.zeros(n, dtype=bool)
+    key[::60] = True
+    start = time.perf_counter()
+    a = allocate(t, nov, 64, keyframe=key)
+    assert len(a.frames) == 64
+    assert time.perf_counter() - start < 0.5
