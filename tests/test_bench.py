@@ -312,3 +312,32 @@ def test_run_end_to_end(
     assert cells[("uniform", 2)]["accuracy"] == 0.5  # "A" for two frames: right once
     assert cells[("motus", 3)]["vs_baseline"]["baseline"] == "uniform"
     assert (out / "summary.md").read_text().startswith("### videomme dev")
+
+
+def _fake_server(path: Path, listing: str) -> Path:
+    lines = "".join(f"echo '{line}'\n" for line in listing.splitlines())
+    path.write_text("#!/bin/sh\n" + lines)
+    path.chmod(0o755)
+    return path
+
+
+def test_llama_server_choice_prefers_a_gpu(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from bench import vlm
+
+    (tmp_path / "bin").mkdir()
+    cpu = _fake_server(tmp_path / "bin" / "llama-server", "Available devices:\n  (none)")
+    assert vlm.devices(str(cpu), {}) == []
+    lib = tmp_path / "ollama"
+    (lib / "cuda_v12").mkdir(parents=True)
+    gpu = _fake_server(lib / "llama-server", "noise\nAvailable devices:\n  CUDA0: A GPU (8 GB)")
+    assert vlm.devices(str(gpu), {}) == ["CUDA0: A GPU (8 GB)"]
+    assert vlm.devices(str(tmp_path / "missing"), {}) == []
+
+    monkeypatch.delenv("MOTUS_LLAMA_SERVER", raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    monkeypatch.setattr(vlm, "OLLAMA_LIB", lib)
+    exe, env, devs = vlm.binary()  # the CPU-only build on PATH loses to the bundled GPU one
+    assert exe == str(gpu) and devs == ["CUDA0: A GPU (8 GB)"]
+    assert env["LD_LIBRARY_PATH"].split(":")[:2] == [str(lib), str(lib / "cuda_v12")]
+    monkeypatch.setenv("MOTUS_LLAMA_SERVER", str(cpu))
+    assert vlm.binary()[0] == str(cpu)  # an explicit choice always wins

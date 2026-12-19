@@ -91,7 +91,7 @@ def _done(path: Path) -> set[tuple[Any, ...]]:
 
 
 @contextmanager
-def _backend(args: argparse.Namespace, out: Path) -> Iterator[Client | None]:
+def _backend(args: argparse.Namespace, out: Path, meta: dict[str, Any]) -> Iterator[Client | None]:
     if args.plan_only:
         yield None
     elif args.server_url:
@@ -101,6 +101,9 @@ def _backend(args: argparse.Namespace, out: Path) -> Iterator[Client | None]:
         yield client
     else:
         with Server(BACKENDS[args.backend], args.models, out / "server.log") as server:
+            log.info("llama-server devices: %s", server.devices or "CPU only")
+            meta["server_devices"] = server.devices
+            (out / "run.json").write_text(json.dumps(meta, indent=1) + "\n")
             yield Client(server.url)
 
 
@@ -190,7 +193,7 @@ def run(args: argparse.Namespace) -> Path:
     transcripts: dict[Path, Transcript | None] = {}
     frames = Frames()
     score: dict[str, list[int]] = defaultdict(lambda: [0, 0])
-    with _backend(args, out) as client, rows_path.open("a") as sink:
+    with _backend(args, out, meta) as client, rows_path.open("a") as sink:
         for q in qs:
             if q.path not in sizes:
                 v = probe(q.path).video

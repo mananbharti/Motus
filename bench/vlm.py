@@ -5,8 +5,9 @@
 it never touches a server it did not start. ``Client`` talks to any compatible endpoint, so a
 server started by hand works too (``--server-url``).
 
-Binary: ``$MOTUS_LLAMA_SERVER``, else ``llama-server`` on PATH, else the CUDA build bundled with
-Ollama under /usr/local/lib/ollama (its libraries are put on LD_LIBRARY_PATH for the child only).
+Binary: ``$MOTUS_LLAMA_SERVER``, else the first build that lists a GPU among ``llama-server`` on
+PATH and the CUDA builds bundled with Ollama under /usr/local/lib/ollama (their libraries go on
+LD_LIBRARY_PATH for the child only); a CPU-only build only when nothing sees a GPU.
 """
 
 from __future__ import annotations
@@ -99,24 +100,60 @@ class Client:
         )
 
 
-def _binary() -> tuple[str, dict[str, str]]:
-    env = dict(os.environ)
-    if exe := os.environ.get("MOTUS_LLAMA_SERVER"):
-        return exe, env
+def devices(exe: str, env: dict[str, str]) -> list[str]:
+    """The compute devices a llama-server build lists (empty for CPU-only builds)."""
+    try:
+        out = subprocess.run(
+            [exe, "--list-devices"], env=env, capture_output=True, text=True, timeout=60
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    lines = (out.stdout + out.stderr).splitlines()
+    if "Available devices:" not in [x.strip() for x in lines]:
+        return []
+    start = [x.strip() for x in lines].index("Available devices:") + 1
+    return [x.strip() for x in lines[start:] if x.strip() and x.strip() != "(none)"]
+
+
+def _candidates() -> list[tuple[str, dict[str, str]]]:
+    base = dict(os.environ)
+    out = []
     if exe := shutil.which("llama-server"):
-        return exe, env
+        out.append((exe, base))
     bundled = OLLAMA_LIB / "llama-server"
     if bundled.is_file():
-        cuda = sorted(OLLAMA_LIB.glob("cuda_v*"), reverse=True)
-        libs = [str(OLLAMA_LIB), *(str(c) for c in cuda[:1])]
-        env["LD_LIBRARY_PATH"] = ":".join([*libs, env.get("LD_LIBRARY_PATH", "")]).rstrip(":")
-        if cuda and (cuda[0] / "libggml-cuda.so").is_file():
-            env["GGML_BACKEND_PATH"] = str(cuda[0] / "libggml-cuda.so")
-        return str(bundled), env
-    raise FileNotFoundError(
-        "no llama-server found: set MOTUS_LLAMA_SERVER, put llama-server on PATH, or pass "
-        "--server-url for a running server"
-    )
+        for cuda in sorted(OLLAMA_LIB.glob("cuda_v*"), reverse=True):
+            env = dict(base)
+            libs = [str(OLLAMA_LIB), str(cuda), base.get("LD_LIBRARY_PATH", "")]
+            env["LD_LIBRARY_PATH"] = ":".join(x for x in libs if x)
+            if (cuda / "libggml-cuda.so").is_file():
+                env["GGML_BACKEND_PATH"] = str(cuda / "libggml-cuda.so")
+            out.append((str(bundled), env))
+        out.append((str(bundled), dict(base, LD_LIBRARY_PATH=str(OLLAMA_LIB))))
+    return out
+
+
+def binary() -> tuple[str, dict[str, str], list[str]]:
+    """The llama-server to run, its environment and the devices it sees.
+
+    ``$MOTUS_LLAMA_SERVER`` wins outright. Otherwise the first candidate that lists a GPU:
+    ``llama-server`` on PATH, then Ollama's bundled build with each of its CUDA library sets.
+    A CPU-only build is used only when no candidate sees a GPU.
+    """
+    if exe := os.environ.get("MOTUS_LLAMA_SERVER"):
+        env = dict(os.environ)
+        return exe, env, devices(exe, env)
+    found = _candidates()
+    if not found:
+        raise FileNotFoundError(
+            "no llama-server found: set MOTUS_LLAMA_SERVER, put llama-server on PATH, or pass "
+            "--server-url for a running server"
+        )
+    for exe, env in found:
+        if gpus := devices(exe, env):
+            return exe, env, gpus
+    exe, env = found[0]
+    return exe, env, []
 
 
 def model_files(backend: Backend, models: Path) -> tuple[Path, Path, list[dict[str, Any]]]:
@@ -148,6 +185,7 @@ class Server:
     extra: tuple[str, ...] = ()
     gpu_layers: int = 99
     port: int = field(default_factory=_free_port)
+    devices: list[str] = field(default_factory=list)
     _proc: subprocess.Popen[bytes] | None = None
 
     @property
@@ -156,7 +194,7 @@ class Server:
 
     def command(self) -> tuple[list[str], dict[str, str]]:
         lm, proj, _ = model_files(self.backend, self.models)
-        exe, env = _binary()
+        exe, env, self.devices = binary()
         cmd = [
             exe,
             "--model", str(lm),
