@@ -14,5 +14,35 @@
    "size": 445053216,
    "sha256": "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82"
   }
+ ],
+ "whisper-base": [
+  {
+   "repo": "Systran/faster-whisper-base",
+   "revision": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+   "file": "config.json",
+   "size": 2309,
+   "git_sha1": "867cf1a0fece1394e01d55e287ba2f09a577c046"
+  },
+  {
+   "repo": "Systran/faster-whisper-base",
+   "revision": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+   "file": "model.bin",
+   "size": 145217532,
+   "sha256": "d01c3014881c9c6f3133c182f3d2887eb6ca1c789a7538c5c007196857a0a6a9"
+  },
+  {
+   "repo": "Systran/faster-whisper-base",
+   "revision": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+   "file": "tokenizer.json",
+   "size": 2203239,
+   "git_sha1": "7818adb6de9fa3064d3ff81226fdd675be1f6344"
+  },
+  {
+   "repo": "Systran/faster-whisper-base",
+   "revision": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+   "file": "vocabulary.txt",
+   "size": 459861,
+   "git_sha1": "c9074644d9d1205686f16d411564729461324b75"
+  }
  ]
 }

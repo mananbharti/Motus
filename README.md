@@ -109,11 +109,14 @@ recognition is not built yet.
 
 Every method's frames go through the same decoder, resize, JPEG encoder and prompt (lmms-eval's
 Qwen3-VL wording); only which frames, and how large, differ. Rows log measured prompt tokens and
-time per stage, and reruns resume where they stopped.
+time per stage, and reruns resume where they stopped. Every download resumes after a dropped
+connection and is checked against pinned sizes and hashes, the `asr` extra's wheels included
+(taken from `uv.lock`), since a plain `uv sync` restarts dropped downloads from the first byte.
 
 ```
 uv sync --extra bench
-uv run python -m bench.data fetch                 # staged downloads: videos, subtitles, models
+uv run python -m bench.data fetch                 # staged downloads: models, ASR, subtitles, videos
+uv pip install --offline --no-index --find-links models/wheels faster-whisper  # ASR, once fetched
 uv run python -m bench.costs --backend qwen3vl-2b  # measure the model's tokens per image
 uv run python -m bench.run --task videomme --split dev --backend qwen3vl-2b \
     --methods uniform,fps1,keyframe,scene,mpdecimate,motus,motus-fast --budgets 8,16,32,64

@@ -291,13 +291,33 @@ def sha256_of(path: Path) -> str:
     return h.hexdigest()
 
 
-def download(url: str, dest: Path, sha256: str | None = None, size: int | None = None) -> int:
-    """Resumable download of one file, verified by size and SHA-256 when given."""
-    if (
-        dest.exists()
-        and (size is None or dest.stat().st_size == size)
-        and (sha256 is None or sha256_of(dest) == sha256)
-    ):
+def git_blob_sha1(path: Path) -> str:
+    """The id git gives the file's contents (SHA-1 of ``blob <size>\0`` and the bytes); the
+    Hugging Face Hub reports it for files kept in plain git rather than LFS."""
+    h = hashlib.sha1(f"blob {path.stat().st_size}\0".encode(), usedforsecurity=False)
+    with path.open("rb") as f:
+        while block := f.read(CHUNK):
+            h.update(block)
+    return h.hexdigest()
+
+
+def download(
+    url: str,
+    dest: Path,
+    sha256: str | None = None,
+    size: int | None = None,
+    git_sha1: str | None = None,
+) -> int:
+    """Resumable download of one file, verified by size, SHA-256 and git blob id when given."""
+
+    def good(path: Path) -> bool:
+        return (
+            (size is None or path.stat().st_size == size)
+            and (sha256 is None or sha256_of(path) == sha256)
+            and (git_sha1 is None or git_blob_sha1(path) == git_sha1)
+        )
+
+    if dest.exists() and good(dest):
         return 0
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
@@ -313,5 +333,8 @@ def download(url: str, dest: Path, sha256: str | None = None, size: int | None =
     if sha256 is not None and (got := sha256_of(part)) != sha256:
         part.unlink(missing_ok=True)
         raise IntegrityError(f"{dest.name}: sha256 {got} != expected {sha256}; file discarded")
+    if git_sha1 is not None and (got := git_blob_sha1(part)) != git_sha1:
+        part.unlink(missing_ok=True)
+        raise IntegrityError(f"{dest.name}: git blob {got} != expected {git_sha1}; discarded")
     part.rename(dest)
     return fetched.n

@@ -174,8 +174,9 @@ def test_plan_retries_transient_and_skips_integrity(monkeypatch: pytest.MonkeyPa
 def test_plan_is_well_formed() -> None:
     assert len(plan.STAGES) == len(plan.PLAN)
     for st in plan.PLAN:
-        assert st.kind in {"videos", "subtitles", "model"}
+        assert st.kind in {"videos", "subtitles", "model", "wheels"}
         assert st.kind != "model" or st.model in plan.models.MODELS
+        assert st.kind != "wheels" or st.extra
         assert st.kind != "videos" or (st.dataset and st.split in {"dev", "test"})
     names = [s.name for s in plan.PLAN]
     # Every dev stage comes before any test stage; the small model before the large one.
@@ -183,6 +184,7 @@ def test_plan_is_well_formed() -> None:
         i for i, n in enumerate(names) if "-test" in n
     )
     assert names.index("qwen3vl-2b") < names.index("qwen3vl-8b")
+    assert names.index("asr-wheels") < names.index("whisper-base")
 
 
 def test_download_keeps_resuming_while_bytes_flow(
@@ -238,3 +240,126 @@ def test_plan_backoff_resets_after_progress(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(plan.time, "sleep", sleeps.append)
     assert plan.run([plan.Stage("a", "videos")], Path("d"), Path("m")) == []
     assert sleeps == [30.0, 60.0, 30.0, 60.0]  # doubling, back to 30 s after a moving attempt
+
+
+def test_git_blob_sha1_matches_git(tmp_path: Path) -> None:
+    empty, hello = tmp_path / "e", tmp_path / "h"
+    empty.write_bytes(b"")
+    hello.write_bytes(b"hello\n")
+    assert remote.git_blob_sha1(empty) == "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+    assert remote.git_blob_sha1(hello) == "ce013625030ba8dba906f756967f9e9ca394464a"
+
+
+def test_download_checks_git_blob_ids(server: tuple[_Server, str], tmp_path: Path) -> None:
+    srv, base = server
+    (srv.root / "vocabulary.txt").write_bytes(b"hello\n")
+    good = "ce013625030ba8dba906f756967f9e9ca394464a"
+    dest = tmp_path / "vocabulary.txt"
+    assert remote.download(f"{base}/vocabulary.txt", dest, size=6, git_sha1=good) == 6
+    assert remote.download(f"{base}/vocabulary.txt", dest, size=6, git_sha1=good) == 0
+    with pytest.raises(remote.IntegrityError):
+        remote.download(f"{base}/vocabulary.txt", tmp_path / "bad.txt", git_sha1="0" * 40)
+    assert not list(tmp_path.glob("bad.txt*"))
+
+
+def _lock(tmp_path: Path, base: str = "https://x") -> Path:
+    from packaging.tags import sys_tags
+
+    best = next(iter(sys_tags()))  # this interpreter's most preferred tag
+    specific = f"{best.interpreter}-{best.abi}-{best.platform}"
+
+    def pkg(name: str, version: str, wheels: list[str], extra: str = "") -> str:
+        files = ", ".join(
+            f'{{ url = "{base}/{name}-{version}-{tag}.whl", hash = "sha256:{name}{tag}", '
+            "size = 7 }"
+            for tag in wheels
+        )
+        return (
+            f'[[package]]\nname = "{name}"\nversion = "{version}"\n'
+            f'source = {{ registry = "https://pypi.org/simple" }}\n{extra}wheels = [{files}]\n\n'
+        )
+
+    reg = 'source = { registry = "https://pypi.org/simple" }'
+    text = (
+        'version = 1\nrequires-python = ">=3.10"\n\n'
+        '[[package]]\nname = "proj"\nversion = "0.1"\nsource = { editable = "." }\n'
+        'dependencies = [{ name = "base" }]\n\n'
+        '[package.optional-dependencies]\nasr = [{ name = "alpha" }]\n\n'
+        + pkg(
+            "alpha",
+            "1.0",
+            ["py3-none-any", specific, "cp27-cp27mu-linux_i686"],
+            "dependencies = [\n"
+            f'  {{ name = "beta", version = "2.0", {reg}, marker = "python_version >= \'3\'" }},\n'
+            f'  {{ name = "beta", version = "1.0", {reg}, marker = "python_version < \'3\'" }},\n'
+            '  { name = "winonly", marker = "sys_platform == \'no-such-platform\'" },\n'
+            '  { name = "gamma", extra = ["fast"] },\n'
+            '  { name = "have" },\n]\n',
+        )
+        + pkg("beta", "1.0", ["py2-none-any"])
+        + pkg("beta", "2.0", ["cp27-cp27mu-linux_i686", "py3-none-any"])
+        + pkg("gamma", "3.0", ["py3-none-any"])
+        + '[package.optional-dependencies]\nfast = [{ name = "delta" }]\n\n'
+        + pkg("delta", "4.0", ["py3-none-any"])
+        + pkg("have", "5.0", ["py3-none-any"], 'dependencies = [{ name = "epsilon" }]\n')
+        + pkg("epsilon", "6.0", ["py3-none-any"])
+        + pkg("winonly", "7.0", ["py3-none-any"])
+        + pkg("base", "8.0", ["py3-none-any"])
+    )
+    path = tmp_path / "uv.lock"
+    path.write_text(text)
+    return path
+
+
+def test_wheels_follow_the_lock_for_this_interpreter(tmp_path: Path) -> None:
+    from packaging.tags import sys_tags
+
+    from bench.data import wheels
+
+    lock = _lock(tmp_path)
+    got = wheels.wheels_for_extra("asr", lock, installed={"have": "5.0", "epsilon": "5.9"})
+    assert [(w.name, w.version) for w in got] == [
+        ("alpha", "1.0"),  # the extra's own dependency
+        ("beta", "2.0"),  # of two pinned versions, the one whose marker holds
+        ("gamma", "3.0"),
+        ("delta", "4.0"),  # pulled in by gamma's "fast" extra
+        ("epsilon", "6.0"),  # installed, but not at the pinned version
+    ]  # not: winonly (marker), have (installed as pinned), base (not in the extra)
+    best = next(iter(sys_tags()))
+    assert got[0].filename == f"alpha-1.0-{best.interpreter}-{best.abi}-{best.platform}.whl"
+    assert got[1].filename == "beta-2.0-py3-none-any.whl" and got[1].size == 7
+    with pytest.raises(ValueError, match="no extra"):
+        wheels.wheels_for_extra("gpu", lock, installed={})
+
+
+def test_wheels_refuse_a_package_with_no_usable_wheel(tmp_path: Path) -> None:
+    from bench.data import wheels
+
+    lock = _lock(tmp_path)
+    text = lock.read_text().replace(
+        'name = "delta"\nversion = "4.0"', 'name = "delta"\nversion = "4.0"\n# only py2'
+    )
+    text = text.replace("delta-4.0-py3-none-any.whl", "delta-4.0-py2-none-any.whl")
+    lock.write_text(text)
+    with pytest.raises(ValueError, match=r"delta 4\.0: uv\.lock has no wheel"):
+        wheels.wheels_for_extra("asr", lock, installed={})
+
+
+def test_fetch_wheels_downloads_and_verifies(server: tuple[_Server, str], tmp_path: Path) -> None:
+    from bench.data import wheels
+
+    srv, base = server
+    data = _payload(5_000, 5)
+    (srv.root / "solo-1.0-py3-none-any.whl").write_bytes(data)
+    lock = tmp_path / "uv.lock"
+    lock.write_text(
+        'version = 1\n\n[[package]]\nname = "proj"\nversion = "0.1"\n'
+        'source = { editable = "." }\n\n'
+        '[package.optional-dependencies]\nasr = [{ name = "solo" }]\n\n'
+        '[[package]]\nname = "solo"\nversion = "1.0"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        f'wheels = [{{ url = "{base}/solo-1.0-py3-none-any.whl", '
+        f'hash = "sha256:{hashlib.sha256(data).hexdigest()}", size = {len(data)} }}]\n'
+    )
+    (path,) = wheels.fetch_wheels("asr", tmp_path / "wheels", lock)
+    assert path.read_bytes() == data and path.name == "solo-1.0-py3-none-any.whl"

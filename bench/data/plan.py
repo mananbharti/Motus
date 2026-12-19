@@ -16,7 +16,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from bench.data import datasets, models, remote
+from bench.data import datasets, models, remote, wheels
 from bench.data.remote import IntegrityError
 
 log = logging.getLogger("bench.data")
@@ -25,17 +25,23 @@ log = logging.getLogger("bench.data")
 @dataclass(frozen=True)
 class Stage:
     name: str
-    kind: str  # "videos" | "subtitles" | "model"
+    kind: str  # "videos" | "subtitles" | "model" | "wheels"
     dataset: str = ""
     split: str = ""
     duration: str = ""  # Video-MME duration bucket; "" means every video in the split
     model: str = ""
+    extra: str = ""  # "wheels": the project extra whose wheels to fetch
 
 
+# On a slow link the small VLM comes first, so the harness runs end to end on the first dev
+# videos while the rest download; then speech recognition (wheels for the asr extra, then the
+# model), which videos without subtitles need.
 PLAN: tuple[Stage, ...] = (
-    Stage("videomme-dev-short", "videos", "videomme", "dev", "short"),
-    Stage("videomme-subtitles", "subtitles", "videomme"),
     Stage("qwen3vl-2b", "model", model="qwen3vl-2b"),
+    Stage("asr-wheels", "wheels", extra="asr"),
+    Stage("whisper-base", "model", model="whisper-base"),
+    Stage("videomme-subtitles", "subtitles", "videomme"),
+    Stage("videomme-dev-short", "videos", "videomme", "dev", "short"),
     Stage("videomme-dev-medium", "videos", "videomme", "dev", "medium"),
     Stage("egoschema-dev", "videos", "egoschema", "dev"),
     Stage("qwen3vl-8b", "model", model="qwen3vl-8b"),
@@ -80,6 +86,8 @@ def run_stage(stage: Stage, data_root: Path, models_root: Path, workers: int = 2
         datasets.fetch_videomme_subtitles(data_root)
     elif stage.kind == "model":
         models.fetch_models(models_root, [stage.model])
+    elif stage.kind == "wheels":
+        wheels.fetch_wheels(stage.extra, models_root / "wheels")
     else:
         raise ValueError(f"unknown stage kind {stage.kind!r}")
 
@@ -147,6 +155,15 @@ def status(data_root: Path, models_root: Path) -> list[dict[str, object]]:
                 dest = models_root / st.model / str(e["file"])
                 part = dest.with_name(dest.name + ".part")
                 files, total = files + 1, total + int(e["size"])
+                if dest.exists():
+                    files_done, have = files_done + 1, have + dest.stat().st_size
+                elif part.exists():
+                    have += part.stat().st_size
+        elif st.kind == "wheels":  # wheels still missing from this interpreter
+            for w in wheels.wheels_for_extra(st.extra):
+                dest = models_root / "wheels" / w.filename
+                part = dest.with_name(dest.name + ".part")
+                files, total = files + 1, total + w.size
                 if dest.exists():
                     files_done, have = files_done + 1, have + dest.stat().st_size
                 elif part.exists():

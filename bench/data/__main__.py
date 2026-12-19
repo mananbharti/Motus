@@ -6,6 +6,9 @@ python -m bench.data fetch --only qwen3vl-2b videomme-dev-short
 python -m bench.data status              # bytes on disk per stage
 python -m bench.data videos --root data  # every selected video, dev split first
 python -m bench.data models --models models
+
+The plan's asr-wheels stage leaves the asr extra's wheels in <models>/wheels; install them
+without the network: uv pip install --offline --no-index --find-links models/wheels faster-whisper
 """
 
 from __future__ import annotations

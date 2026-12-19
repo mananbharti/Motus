@@ -1003,10 +1003,12 @@ asr = [
     { name = "faster-whisper" },
 ]
 bench = [
+    { name = "packaging" },
     { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pandas", version = "3.1.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "pyarrow", version = "25.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "pyarrow", version = "26.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
 ]
 
 [package.dev-dependencies]
@@ -1022,9 +1024,11 @@ requires-dist = [
     { name = "faster-whisper", marker = "extra == 'asr'", specifier = ">=1.1" },
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "numpy", specifier = ">=1.26" },
+    { name = "packaging", marker = "extra == 'bench'", specifier = ">=24" },
     { name = "pandas", marker = "extra == 'bench'", specifier = ">=2.2" },
     { name = "pillow", specifier = ">=10.0" },
     { name = "pyarrow", marker = "extra == 'bench'", specifier = ">=16" },
+    { name = "tomli", marker = "python_full_version < '3.11' and extra == 'bench'", specifier = ">=2.0" },
 ]
 provides-extras = ["asr", "bench"]
 

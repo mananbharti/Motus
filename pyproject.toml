@@ -31,8 +31,10 @@ dependencies = [
 [project.optional-dependencies]
 asr = ["faster-whisper>=1.1"]
 bench = [
+    "packaging>=24",
     "pandas>=2.2",
     "pyarrow>=16",
+    "tomli>=2.0; python_version < '3.11'",
 ]
 
 [project.scripts]
@@ -70,7 +72,7 @@ strict = true
 files = ["src/motus", "bench"]
 
 [[tool.mypy.overrides]]
-module = ["av", "av.*", "pandas", "pandas.*", "pyarrow", "pyarrow.*"]
+module = ["av", "av.*", "pandas", "pandas.*", "pyarrow", "pyarrow.*", "tomli"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
