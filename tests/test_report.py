@@ -75,9 +75,11 @@ def test_pooled_averages_budgets_and_joins_tasks() -> None:
 def test_report_prints_answers_and_writes_numbers(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    (tmp_path / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows()))
+    given = [row("screens", "oracle-320", 4, i, i > 0, match="frames") for i in range(8)]
+    (tmp_path / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows() + given))
     report.main([str(tmp_path), "--tex", str(tmp_path / "numbers.tex")])
     said = capsys.readouterr().out
+    assert "oracle" not in said  # told the right moment: a ceiling, not a method
     assert "| +33.3 [+33.3, +33.3] | 20/0 |" in said and "| yes |" in said
     assert "is +0.0 points [+0.0, +0.0]. At most 3 points worse? yes." in said
     assert "| MOTUS | 66.7 | 66.7 | 50.0 | 50.0 |" in said
@@ -87,6 +89,7 @@ def test_report_prints_answers_and_writes_numbers(
     assert r"n@holm/screens/scout-320/uniform-320/8\endcsname{$<$0.001}" in written
     assert r"n@caught/screens/scout-320/8\endcsname{50}" in written  # t0 = 0 to 30 of 60 frames
     assert r"n@pooled/diff\endcsname{$+$0.0}" in written
+    assert r"n@ceiling/oracle-320\endcsname{87.5}" in written
     with pytest.raises(SystemExit, match="no rows"):
         report.main([str(tmp_path / "nothing")])
 

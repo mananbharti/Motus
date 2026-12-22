@@ -72,6 +72,15 @@ def table(rows: Iterable[dict[str, Any]], subtitles: str = "none") -> Rows:
     return out
 
 
+def ceilings(rows: Iterable[dict[str, Any]]) -> dict[str, float]:
+    """Accuracy of the ``oracle`` methods, which are given the right moment: by frame size."""
+    found: dict[str, list[bool]] = defaultdict(list)
+    for r in rows:
+        if "correct" in r and r["method"].startswith("oracle"):
+            found[r["method"]].append(bool(r["correct"]))
+    return {m: float(np.mean(right)) for m, right in found.items()}
+
+
 def ask_again(t: Rows, task: str, method: str, start: int = 8, most: int = 32) -> None:
     """Add what an agent gets that asks once more, for twice the frames, for as long as the
     model's belief in its answer is below ``SURE``: ``<method>-asks`` at budget ``most``.
@@ -470,6 +479,7 @@ def main(argv: list[str] | None = None) -> None:
         print("### Seconds before the first answer, median\n\n" + markdown(*times_table(timed)))
     if a.tex is not None:
         found = numbers(t) | {f"heard/{k}": v for k, v in numbers(heard).items()}
+        found |= {f"ceiling/{m}": points(v) for m, v in ceilings(read(files)).items()}
         for (kind, m), took in timed.items():
             found[f"videos/{kind}/{m}"] = f"{took['videos']:.0f}"
             for part in ("first", "later", "analysis"):
