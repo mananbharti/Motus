@@ -79,6 +79,7 @@ def test_sound_tags_are_not_speech() -> None:
     assert excerpts(tr, None, 0) == [] and excerpts(Transcript((), "file", "test"), "x", 50) == []
 
 
-def test_the_estimate_errs_on_the_high_side_for_english() -> None:
+def test_the_estimate_is_close_and_scripts_differ() -> None:
     line = "[35s] and then we walked along the river bank under a grey sky"
-    assert 13 < estimate_tokens(line) < 25  # Qwen3-VL reads 16
+    assert 13 < estimate_tokens(line) < 20  # Qwen3-VL reads 17
+    assert estimate_tokens("\uac00" * 13) == 10 and estimate_tokens("") == 0

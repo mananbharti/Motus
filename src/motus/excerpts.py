@@ -21,7 +21,6 @@ import numpy as np
 
 from motus.transcript import Transcript, Window, bm25, tokens, windows
 
-CHARS_PER_TOKEN = 3.5  # English in current VLM tokenizers is nearer 4: this overcounts a little
 _SOUND_TAG = re.compile(r"\[[^\]]*\]|[\u266a\u266b]")  # "[music]", notes: not speech
 
 
@@ -37,8 +36,10 @@ class Excerpt:
 
 
 def estimate_tokens(text: str) -> int:
-    """A model-agnostic guess, on the high side for English."""
-    return math.ceil(len(text) / CHARS_PER_TOKEN)
+    """A model-agnostic guess, on the high side. Qwen3-VL's tokenizer reads subtitles at 4.5
+    characters a token in Latin script, 1.4 in Korean and 1.6 in Japanese (243 files)."""
+    other = sum(ord(c) > 0x24F for c in text)
+    return math.ceil((len(text) - other) / 4.2 + other / 1.3)
 
 
 def _cut(tr: Transcript, size_s: float) -> list[Window]:
@@ -77,7 +78,7 @@ def excerpts(
     ws = _cut(tr, size_s)
     if not ws or budget <= 0:
         return []
-    while max(len(w.text) for w in ws) > budget / 4 * CHARS_PER_TOKEN:
+    while max(estimate_tokens(w.text) for w in ws) > budget / 4:
         size_s /= 2
         finer = _cut(tr, size_s)
         if len(finer) == len(ws) and size_s < 1:  # single cues already
