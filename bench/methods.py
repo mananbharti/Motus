@@ -427,6 +427,29 @@ class Motus(Method):
         return Plan(plan, prep, time.perf_counter() - start, tuple(notes))
 
 
+SPEECH = "+speech"
+
+
+class WithSpeech(Method):
+    """Another method's frames, with part of the token cap spent on speech chosen for the
+    question. Only for ``--subtitles budgeted``, where ``bench.speech`` carries it out."""
+
+    def __init__(self, inner: Method, share: float = 0.4) -> None:
+        self.inner, self.share = inner, share
+        self.name = inner.name + SPEECH
+        self.cache = inner.cache
+
+    def prepare(self, q: Question) -> None:
+        self.inner.prepare(q)
+
+    def plan(self, q: Question, req: Request) -> Plan:
+        raise RuntimeError(f"{self.name} needs --subtitles budgeted")
+
+
+def innermost(method: Method) -> Method:
+    return method.inner if isinstance(method, WithSpeech) else method
+
+
 V2 = AllocatorConfig(within="settled", tier_by="spatial")  # candidates, not the doc's rules
 ASR_MODEL = "base"  # the doc's default; resolved to <models>/whisper-base by the runner
 
@@ -445,9 +468,12 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
     budget buys. ``-settle`` is even coverage at calm moments, ``-novelty`` adds a large novelty
     share and nothing else, ``-nokey`` does without the preference for keyframes, ``-larger``
     keeps 30% of the tokens to enlarge detailed frames.
+
+    ``<any of them>+speech`` spends part of the token cap on speech that matches the question
+    (:class:`WithSpeech`).
     """
     flat = AllocatorConfig(tiers=(448, 448, 448))
-    return {
+    plain: dict[str, Callable[[], Method]] = {
         "uniform": Uniform,
         **{f"uniform-{side}": partial(Uniform, side) for side in (160, 224, 320, 896)},
         "fps1": Fps,
@@ -489,12 +515,18 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
         ),
     }
 
+    def spoken(make: Callable[[], Method]) -> Method:
+        return WithSpeech(make())
+
+    return plain | {name + SPEECH: partial(spoken, make) for name, make in plain.items()}
+
 
 def check_asr(chosen: list[Method], models: Path) -> None:
     """Methods that recognise speech use the pinned local model and never download one: a run
     that silently fell back to no transcript, or fetched weights mid-run, would not be the
     method it names."""
-    needs = sorted({m.asr for m in chosen if isinstance(m, Motus) and m.asr})
+    inner = [innermost(m) for m in chosen]
+    needs = sorted({m.asr for m in inner if isinstance(m, Motus) and m.asr})
     if not needs:
         return
     os.environ.setdefault("MOTUS_WHISPER_DIR", str(models.resolve()))

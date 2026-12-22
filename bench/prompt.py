@@ -3,7 +3,8 @@
 Frames go first, each after a ``<t seconds>`` caption (Qwen3-VL's own timestamp style), then the
 subtitles when the condition has them, then the question. With subtitles, lmms-eval's "sampled"
 mode is used: the cues on screen at the frames sent, after the line "This video's subtitles are
-listed below: ". So the text a method gets depends on the frames it picked, as in lmms-eval.
+listed below: ". So the text a method gets depends on the frames it picked, as in lmms-eval. In
+the "budgeted" mode the same text is paid for from the token cap (``bench.speech``).
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from motus.transcript import Transcript
 
 SUBTITLE_HEADER = "This video's subtitles are listed below: \n"  # lmms-eval wording, space kept
 INSTRUCTION = "Answer with the option letter only."
-Subtitles = Literal["none", "sampled", "full"]
+Subtitles = Literal["none", "sampled", "full", "budgeted"]
 
 
 def question_text(q: Question) -> str:

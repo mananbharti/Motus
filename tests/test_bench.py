@@ -5,16 +5,20 @@ from __future__ import annotations
 
 import json
 import math
+import operator
 import shutil
 import threading
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, ClassVar
 
+import numpy as np
 import pytest
 
-from bench import costs, prep, prompt, run, score
+from bench import costs, moments, moments_score, prep, prompt, run, score, speech
 from bench.methods import (
     DEFAULT_SIDE,
     Fps,
@@ -24,10 +28,13 @@ from bench.methods import (
     Request,
     Scene,
     Uniform,
+    WithSpeech,
     check_asr,
+    methods,
     spread,
 )
 from bench.tasks import Question, load
+from bench.vlm import Client
 from motus.allocator import Frame
 from motus.tokens import GridCost, fit_tokens
 from motus.transcript import Cue, Transcript
@@ -242,6 +249,9 @@ class FakeVLM(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/tokenize":
+            self._send({"tokens": body["content"].split()})
+            return
         FakeVLM.seen.append(body)
         parts = body["messages"][0]["content"]
         images = sum(p["type"] == "image_url" for p in parts)
@@ -277,13 +287,11 @@ SRT = """1
 """
 
 
-def test_run_end_to_end(
-    clip: Clip,
-    tmp_path: Path,
-    fake_vlm: str,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
+@pytest.fixture
+def go(
+    clip: Clip, tmp_path: Path, fake_vlm: str, monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., Path]:
+    """Run ``bench.run`` on a tiny Video-MME (one clip, two questions) in ``tmp_path``."""
     pd = pytest.importorskip("pandas")
     data = tmp_path / "data"
     (data / "videomme" / "videos").mkdir(parents=True)
@@ -313,7 +321,7 @@ def test_run_end_to_end(
     pd.concat([frame, extra]).to_parquet(data / "videomme" / "annotations.parquet")
     monkeypatch.setattr("bench.data.datasets.SPLITS_DIR", splits)
 
-    def go(*extra: str) -> Path:
+    def start(*extra: str) -> Path:
         argv = [
             "--server-url", fake_vlm,
             "--methods", "uniform,keyframe,motus",
@@ -325,8 +333,31 @@ def test_run_end_to_end(
             *extra,
         ]  # fmt: skip
         run.main(argv)
-        return tmp_path / "results" / "smoke"
+        named = [b for a, b in pairwise(extra) if a == "--name"]
+        return tmp_path / "results" / (named or ["smoke"])[-1]
 
+    return start
+
+
+def test_budgeted_run(go: Callable[..., Path], tmp_path: Path) -> None:
+    budgeted = ("--name", "budgeted", "--subtitles", "budgeted", "--match", "tokens")
+    both = ("--methods", "uniform-224,uniform-224+speech")
+    out = go(*budgeted, *both)
+    rows = [json.loads(line) for line in (out / "rows.jsonl").read_text().splitlines()]
+    assert len(rows) == 2 * 2 * 2 and not any("error" in r for r in rows)
+    assert all(r["speech_chars"] > 0 and r["frames"] for r in rows)
+    texts = [b["messages"][0]["content"][-1].get("text", "") for b in FakeVLM.seen]
+    both_cues = "[0s] a texture on the left now watch the square"  # one window, with its time
+    assert sum(both_cues in t for t in texts) == len(rows) / 2
+    for wrong in (("--subtitles", "budgeted"), both):  # needs matched tokens; needs the budget
+        with pytest.raises(SystemExit, match="budgeted"):
+            go("--name", "wrong", *wrong)
+
+
+def test_run_end_to_end(
+    go: Callable[..., Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data = tmp_path / "data"
     out = go("--subtitles", "sampled")
     rows = [json.loads(line) for line in (out / "rows.jsonl").read_text().splitlines()]
     assert len(rows) == 2 * 3 * 2  # questions x methods x budgets
@@ -504,3 +535,133 @@ def test_runs_with_speech_recognition_need_the_local_model(
     (models / "whisper-base" / "model.bin").write_bytes(b"")
     check_asr(chosen, models)  # ready: no download can happen mid-run
     check_asr([Motus("motus", tmp_path)], models)  # nothing to check without asr
+
+
+def spoken(n: int = 80) -> Transcript:
+    cues = [Cue(i / 10, i / 10 + 0.1, f"word{i} said here now") for i in range(n)]
+    cues[70] = Cue(7.0, 7.1, "a zebra walks past")
+    return Transcript(tuple(cues), "file", "test")
+
+
+@pytest.mark.parametrize("name", ["uniform", "uniform-224", "keyframe", "shares", "motus-fast"])
+def test_budgeted_speech_is_paid_for_from_the_same_tokens(
+    clip: Clip, tmp_path: Path, name: str
+) -> None:
+    def count(text: str) -> int:
+        return len(text.split())
+
+    q = replace(question(clip("h264_mp4")), question="What does the zebra do?")
+    each = GridCost("t", cell=32, min_tokens=1, max_tokens=10_000, extra=2)
+    make = methods(tmp_path / "cache")
+    cap = 6 * each.tokens(320, 180)
+    req = Request(6, True, cap, each)
+    tr = spoken()
+
+    plan, text = speech.with_cues(make[name](), q, req, tr, count)
+    used = speech.frame_tokens(q, req, plan)
+    assert used + count(text) <= cap and plan.frames
+    assert used + count(text) > cap - 2 * each.tokens(320, 180)  # and little is left over
+    shown = [c.text for c in tr.cues if any(c.t0 <= t < c.t1 for t, _ in plan.frames)]
+    assert text == prompt.SUBTITLE_HEADER + "\n".join(shown)
+
+    inner = make[name + "+speech"]()
+    assert isinstance(inner, WithSpeech) and inner.name == name + "+speech"
+    plan, text = speech.with_excerpts(inner.inner, q, req, tr, count, inner.share)
+    assert "zebra" in text and count(text) <= inner.share * cap
+    assert speech.frame_tokens(q, req, plan) + count(text) <= cap
+    assert speech.frame_tokens(q, req, plan) >= (1 - inner.share) * cap - each.tokens(320, 180)
+
+    plan, text = speech.with_excerpts(inner.inner, q, req, None, count, inner.share)
+    assert text.endswith("No subtitles available") and plan.frames
+    with pytest.raises(RuntimeError, match="budgeted"):
+        inner.plan(q, req)
+
+
+def test_moments_asks_about_one_frame_at_a_time(clip: Clip, fake_vlm: str, tmp_path: Path) -> None:
+    path = clip("h264_mp4")
+    options = ("A. one", "B. two", "C. three", "D. four")
+    qs = [
+        Question("videomme", f"v-{i}", "v", path, f"question {i}?", options, gold)
+        for i, gold in enumerate("AB")
+    ]
+    picker = Motus("motus-fast", tmp_path / "cache", detail="fast")
+    found = moments.candidates(picker.index(qs[0]), 4)
+    t = picker.index(qs[0]).t
+    assert {(k, kind) for k, kind, _ in found} == {
+        (k, kind) for k in range(4) for kind in moments.KINDS
+    }  # a keyframe every 2 s: one in each 2 s slice
+    for k, kind, at in found:
+        assert np.abs(t - at).min() < 1e-9 and 2 * k <= at < 2 * k + 2, kind
+    calm = {k: at for k, kind, at in found if kind == "calm"}
+    assert not 2.6 < calm[1] < 3.4  # the cut at 3 s is inside slice 1, and avoided
+
+    rows_path = tmp_path / "rows.jsonl"
+    client = Client(fake_vlm)
+    moments.run(client, qs, picker, 4, rows_path)
+    rows = [json.loads(line) for line in rows_path.read_text().splitlines()]
+    asked = [r for r in rows if r["kind"] != "finished"]
+    assert len(asked) == 2 * (1 + len(found))
+    for r in asked:  # the stand-in says A without a frame and B with one
+        assert r["pred"] == ("A" if r["kind"] == "blind" else "B")
+        assert r["p_gold"] == (0.7 if r["correct"] else 0.2) and set(r["p"]) == set("ABCD")
+    images = [
+        sum(part["type"] == "image_url" for part in body["messages"][0]["content"])
+        for body in FakeVLM.seen
+    ]
+    assert max(images) == 1
+
+    calls = len(FakeVLM.seen)
+    assert moments.run(client, qs, picker, 4, rows_path) == 0  # finished: nothing asked again
+    assert len(FakeVLM.seen) == calls
+    keep = [r for r in rows if r["kind"] not in ("finished", "calm")]  # as if stopped early
+    rows_path.write_text("".join(json.dumps(r) + "\n" for r in keep))
+    moments.run(client, qs, picker, 4, rows_path)
+    again = [json.loads(line) for line in rows_path.read_text().splitlines()]
+    key = operator.itemgetter("qid", "kind", "slice")
+    assert sorted(map(str, map(key, again))) == sorted(map(str, map(key, rows)))
+
+
+def test_moments_score_finds_the_signal_that_points_at_the_answer(tmp_path: Path) -> None:
+    rng = np.random.default_rng(0)
+    slices, rows, said = 8, [], {}
+    for i in range(40):
+        useful = rng.permutation(slices).astype(np.float64)  # p(gold) grows with it
+        qid, video = f"q{i}", f"v{i // 2}"
+        said[qid] = {"good": useful, "bad": -useful, "flat": np.zeros(slices)}
+        rows.append({"qid": qid, "video": video, "slice": None, "kind": "blind", "p_gold": 0.2})
+        for k in range(slices):
+            p = 0.3 + 0.05 * float(useful[k])
+            cell = {"qid": qid, "video": video, "slice": k}
+            rows.append({**cell, "kind": "middle", "p_gold": p})
+            rows.append({**cell, "kind": "calm", "p_gold": p + 0.02})
+    found = {e["signal"]: e for e in moments_score.by_signal(rows, said, slices)}
+    assert set(found) == {"good", "bad"}  # a flat signal says nothing
+    assert found["good"]["corr"] == pytest.approx(1) and found["bad"]["corr"] == pytest.approx(-1)
+    assert found["good"]["lift"] == pytest.approx(0.05 * (6.5 - 3.5))  # the best two of eight
+    middle, calm = moments_score.by_kind(rows)
+    assert middle["kind"] == "middle" and middle["vs_middle"] == 0
+    assert calm["vs_middle"] == pytest.approx(0.02) and calm["ci"] == pytest.approx((0.02, 0.02))
+    text = moments_score.table([middle, calm], list(found.values()), 0.2)
+    assert "| calm | 320 | 49.5 | +2.0 [+2.0, +2.0] |" in text and "no frame at all: 20.0" in text
+
+
+def test_ties_share_the_top_quarter() -> None:
+    y = np.arange(8.0)
+    x = np.array([0, 0, 0, 0, 0, 1, 1, 1.0])  # three slices tied for two places
+    lift, _ = moments_score.agreement(x, y) or (0.0, 0.0)
+    assert lift == pytest.approx(6.0 - 3.5)
+    assert moments_score.ranks(np.array([5.0, 1.0, 5.0, 3.0])).tolist() == [2.5, 0.0, 2.5, 1.0]
+    assert moments_score.agreement(np.ones(8), y) is None
+
+
+def test_every_signal_is_read_per_slice(clip: Clip, tmp_path: Path) -> None:
+    q = replace(question(clip("h264_mp4")), question="What does the zebra do at the end?")
+    fast = Motus("motus-fast", tmp_path / "cache", detail="fast").index(q)
+    full = Motus("motus", tmp_path / "cache").index(q)
+    said = moments_score.signals(q, fast, full, spoken(), 4)
+    assert all(x.shape == (4,) and np.isfinite(x).all() for x in said.values())
+    assert said["keyframes"].tolist() == [1, 1, 1, 1]  # one every 2 s
+    assert said["speech matches question"].tolist() == [0, 0, 1, 1]  # the 5 s of talk around it
+    assert said["place named in question"].argmax() == 3
+    assert said["novelty (packets)"].argmin() == 0  # the first 3 s are still
+    assert len(said) == 11

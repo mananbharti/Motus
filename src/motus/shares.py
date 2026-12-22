@@ -105,9 +105,10 @@ def steps(t: F64, density: F64, n: int) -> I64:
     return out
 
 
-def _calm(t: F64, novelty: F64, key: BOOL | None, half_s: float) -> F64:
-    """Mean novelty around each frame. Keyframes are left out of the mean: they are large
-    because they are self-contained, whatever happens around them."""
+def calmness(t: F64, novelty: F64, key: BOOL | None, half_s: float) -> F64:
+    """Mean novelty within ``half_s`` of each frame: the lower, the calmer. Keyframes are left
+    out of the mean: they are large because they are self-contained, whatever happens around
+    them."""
     if key is None or not key.any() or key.all():
         return moving_mean(t, novelty, half_s)
     share = moving_mean(t, (~key).astype(np.float64), half_s)
@@ -132,7 +133,7 @@ def place_frames(
     dt = np.diff(t, append=t[-1] + np.median(np.diff(t)))
     cum = np.cumsum(density * dt) - density * dt / 2
     each = float((density * dt).sum()) / n
-    calm = _calm(t, novelty, key, settle_s) if settle_s > 0 else np.zeros(t.size)
+    calm = calmness(t, novelty, key, settle_s) if settle_s > 0 else np.zeros(t.size)
     cheap = np.zeros(t.size, dtype=np.bool_)
     if key is not None and key_margin is not None:
         cheap = key & (calm <= np.median(calm) + key_margin)

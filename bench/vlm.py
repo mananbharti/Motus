@@ -59,6 +59,7 @@ class Client:
         self.base = base_url.rstrip("/")
         self.timeout = timeout_s
         self._frames: list[Any] | None = None  # what the server's prompt cache starts with
+        self._counts: dict[str, int] = {}
 
     def healthy(self) -> bool:
         try:
@@ -66,6 +67,18 @@ class Client:
                 return bool(r.status == 200)
         except (OSError, urllib.error.URLError):
             return False
+
+    def count(self, text: str) -> int:
+        """How many tokens the model reads ``text`` as."""
+        if text not in self._counts:
+            req = urllib.request.Request(
+                self.base + "/tokenize",
+                data=json.dumps({"content": text}).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=60) as r:
+                self._counts[text] = len(json.loads(r.read())["tokens"])
+        return self._counts[text]
 
     def chat(self, content: list[Any], *, max_tokens: int = 16) -> Reply:
         """Ask one question from scratch: it pays for its whole prompt."""

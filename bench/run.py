@@ -8,6 +8,9 @@ interruptions. ``--plan-only`` runs selection and frame extraction without a VLM
 estimates only, rows in plans.jsonl). Conditions:
   --subtitles none|sampled|full  subtitles in the prompt (lmms-eval's modes); selectors may read
                                  subtitles only when the prompt has them
+                 budgeted        as sampled, but paid for from the same tokens as the frames, and
+                                 ``<method>+speech`` spends some of them on speech that matches
+                                 the question (``bench.speech``; needs --match tokens)
   --match frames|tokens          every method gets N frames, or at most N x (tokens of one
                                  DEFAULT_SIDE frame and its time caption) (needs a calibrated
                                  backend: ``bench.costs``)
@@ -46,19 +49,23 @@ from typing import Any
 import av
 from PIL import Image
 
-from bench import costs, prep, prompt
+from bench import costs, prep, prompt, speech
 from bench.methods import (
     DEFAULT_SIDE,
+    SPEECH,
     ClaudeRealVideo,
     Method,
     Plan,
     Request,
+    WithSpeech,
     check_asr,
+    innermost,
     methods,
 )
 from bench.tasks import Question, load
 from bench.vlm import BACKENDS, Client, Server, model_files
 from motus import __version__
+from motus.excerpts import estimate_tokens
 from motus.frames import extract, fit
 from motus.probe import probe
 from motus.tokens import GridCost
@@ -217,6 +224,7 @@ def _items(
     done: set[tuple[Any, ...]],
     model: GridCost | None,
     shared: bool,
+    count: speech.Count = estimate_tokens,
 ) -> Iterator[Item]:
     """Select and extract the frames for everything still to be asked. A video's questions come
     one after another for each method and budget: most methods show them the same frames."""
@@ -247,8 +255,19 @@ def _items(
                 "meta": q.meta,
             }
             content = None
+            tr = _transcript(q, transcripts) if args.subtitles != "none" else None
+            req = Request(budget, args.subtitles != "none", cap, each)
+            subs: str | None = None
             try:
-                plan = method.plan(q, Request(budget, args.subtitles != "none", cap, each))
+                if args.subtitles == "budgeted":
+                    if isinstance(method, WithSpeech):
+                        plan, subs = speech.with_excerpts(
+                            method.inner, q, req, tr, count, method.share
+                        )
+                    else:
+                        plan, subs = speech.with_cues(method, q, req, tr, count)
+                else:
+                    plan = method.plan(q, req)
                 shots, extract_s = frames.get(path, plan)
             except Exception as e:  # a method failing on a video is a result, not a crash
                 log.exception("%s failed on %s", method.name, q.video)
@@ -264,10 +283,10 @@ def _items(
                     "extract_s": round(extract_s, 4),
                     "notes": list(plan.notes),
                 }
-                subs = None
-                if args.subtitles != "none":
-                    tr = _transcript(q, transcripts)
+                if args.subtitles in ("sampled", "full"):
                     subs = prompt.subtitle_text(tr, [t for t, _, _ in shots], args.subtitles)
+                if subs is not None:
+                    row["speech_chars"] = len(subs) - len(prompt.SUBTITLE_HEADER)
                 content = prompt.build(q, [(t, jpeg) for t, jpeg, _ in shots], subs)
             yield Item(q, row, content, i == len(todo))
 
@@ -315,6 +334,10 @@ def run(args: argparse.Namespace) -> Path:
             "--match tokens needs a calibrated token cost: "
             f"python -m bench.costs --backend {args.backend}"
         )
+    if args.subtitles == "budgeted" and args.match != "tokens":
+        raise SystemExit("--subtitles budgeted shares out a token cap: it needs --match tokens")
+    if any(m.endswith(SPEECH) for m in args.methods) and args.subtitles != "budgeted":
+        raise SystemExit(f"methods ending in {SPEECH} need --subtitles budgeted")
     registry = methods(args.cache)
     unknown = [m for m in args.methods if m not in registry]
     if unknown:
@@ -323,7 +346,7 @@ def run(args: argparse.Namespace) -> Path:
     check_asr(chosen, args.models)
     shared = prep.shared_cpu(args.cache)
     ffmpeg_cli = _ffmpeg_cli()
-    if ffmpeg_cli is None and any(isinstance(m, ClaudeRealVideo) for m in chosen):
+    if ffmpeg_cli is None and any(isinstance(innermost(m), ClaudeRealVideo) for m in chosen):
         raise SystemExit("claude-real-video needs the ffmpeg command on PATH")
     meta = {
         "args": {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
@@ -358,8 +381,9 @@ def run(args: argparse.Namespace) -> Path:
     )
 
     score: dict[str, list[int]] = defaultdict(lambda: [0, 0])
-    items = _items(args, qs, chosen, done, model, shared)
     with _backend(args, out, meta) as client, rows_path.open("a") as sink:
+        count = client.count if client is not None else estimate_tokens
+        items = _items(args, qs, chosen, done, model, shared, count)
         for item in _ahead(items, 8) if args.untimed else items:
             q, row, content = item.question, item.row, item.content
             if client is not None and content is not None:
@@ -402,7 +426,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--backend", choices=sorted(BACKENDS), default="qwen3vl-2b")
     p.add_argument("--methods", type=lambda s: s.split(","), default=["uniform", "motus"])
     p.add_argument("--budgets", type=lambda s: [int(x) for x in s.split(",")], default=[8, 16])
-    p.add_argument("--subtitles", choices=["none", "sampled", "full"], default="none")
+    p.add_argument("--subtitles", choices=["none", "sampled", "full", "budgeted"], default="none")
     p.add_argument("--match", choices=["frames", "tokens"], default="frames")
     p.add_argument(
         "--durations", type=lambda s: s.split(","), help="Video-MME classes, e.g. short,medium"
