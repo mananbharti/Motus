@@ -91,6 +91,27 @@ def test_report_prints_answers_and_writes_numbers(
         report.main([str(tmp_path / "nothing")])
 
 
+def test_times_are_medians_over_videos(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    plans = []
+    for v, prep in enumerate((1.0, 2.0, 60.0)):
+        for i in range(3):  # each question repeats what its video cost
+            took = {"prep_s": prep, "select_s": 0.1, "extract_s": 0.3}
+            r = row("videomme", "scout-320", 16, 3 * v + i, True, **took)
+            del r["correct"]
+            r["meta"] = {"duration": "long"}
+            plans.append(r)
+    untimed = row("screens", "scout-320", 16, 0, True, prep_s=None, select_s=0.1, extract_s=0.2)
+    got = report.seconds([*plans, untimed, row("screens", "scout-320", 16, 1, True)])
+    assert set(got) == {("long", "scout-320")}
+    want = {"first": 2.4, "later": 0.4, "analysis": 2.0, "videos": 3}
+    assert got["long", "scout-320"] == pytest.approx(want)
+    (tmp_path / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows()))
+    (tmp_path / "plans.jsonl").write_text("".join(json.dumps(r) + "\n" for r in plans))
+    report.main([str(tmp_path), "--tex", str(tmp_path / "n.tex")])
+    assert "| MOTUS | 2.4 |" in capsys.readouterr().out
+    assert r"n@first/long/scout-320\endcsname{2.4}" in (tmp_path / "n.tex").read_text()
+
+
 def test_curves_have_a_point_for_every_budget() -> None:
     got = report.curves(report.table(rows()), "screens", ["scout-320", "nobody"])
     assert got == {"scout-320": [(800.0, pytest.approx(2 / 3)), (1600.0, pytest.approx(2 / 3))]}

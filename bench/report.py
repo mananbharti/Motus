@@ -51,6 +51,13 @@ TASKS = {
     "egoschema": "EgoSchema",
     "talks": "Talks (synthetic)",
 }
+KINDS = {
+    "screens": "Screens, 2-16 min",
+    "egoschema": "EgoSchema, 3 min",
+    "short": "Video-MME, short",
+    "medium": "Video-MME, 4-15 min",
+    "long": "Video-MME, 30-60 min",
+}
 SURE = 0.8  # belief in an answer at which nobody asks again; set on the dev split
 
 
@@ -356,6 +363,40 @@ def curves(t: Rows, task: str, methods: Sequence[str]) -> dict[str, list[tuple[f
     return {m: v for m, v in out.items() if v}
 
 
+def seconds(rows: Iterable[dict[str, Any]]) -> dict[tuple[str, str], dict[str, float]]:
+    """By kind of video and method, from a ``--plan-only`` run on an idle machine with an empty
+    cache: the median seconds before the model gets its frames, for the ``first`` question about
+    a video and for one ``later``, and of the first the part that is ``analysis``."""
+    by_video: dict[tuple[str, str], dict[str, list[float]]] = defaultdict(dict)
+    for r in rows:
+        if r.get("prep_s") is not None and "extract_s" in r:
+            kind = r["meta"].get("duration", r["task"])
+            later = r["select_s"] + r["extract_s"]
+            by_video[kind, r["method"]].setdefault(r["video"], [r["prep_s"], later])
+    out = {}
+    for key, videos in by_video.items():
+        prep, later = (np.array(x) for x in zip(*videos.values(), strict=True))
+        out[key] = {
+            "first": float(np.median(prep + later)),
+            "later": float(np.median(later)),
+            "analysis": float(np.median(prep)),
+            "videos": len(videos),
+        }
+    return out
+
+
+def times_table(found: dict[tuple[str, str], dict[str, float]]) -> tuple[list[str], list[Any]]:
+    """Seconds before the first answer about a video can start."""
+    kinds = [k for k in KINDS if any(key[0] == k for key in found)]
+    head = ["Method", *(KINDS[k] for k in kinds)]
+    body = []
+    for method, name in NAMES.items():
+        cells = [found.get((k, method)) for k in kinds]
+        if any(cells):
+            body.append([name, *(f"{c['first']:.1f}" if c else "--" for c in cells)])
+    return head, body
+
+
 def plot(t: Rows, task: str) -> str:
     """The ``CURVES`` as pgfplots lines, for the inside of an axis; each has its own style."""
     found = curves(t, task, CURVES)
@@ -393,6 +434,7 @@ def main(argv: list[str] | None = None) -> None:
     files = [r / "rows.jsonl" for r in a.runs if (r / "rows.jsonl").is_file()]
     if not files:
         raise SystemExit("no rows.jsonl found")
+    timed = seconds(read(r / "plans.jsonl" for r in a.runs if (r / "plans.jsonl").is_file()))
     t, heard = table(read(files)), table(read(files), "budgeted")
     for method in (OURS, EVEN):
         ask_again(t, "screens", method)
@@ -403,8 +445,14 @@ def main(argv: list[str] | None = None) -> None:
         print("## With matching speech, from the same tokens\n\n" + answers(heard))
         print("### Accuracy, %\n\n" + markdown(*main_table(heard, speech=SPEECH)))
         print("### Without it in the prompt, %\n\n" + markdown(*main_table(heard)))
+    if timed:
+        print("### Seconds before the first answer, median\n\n" + markdown(*times_table(timed)))
     if a.tex is not None:
         found = numbers(t) | {f"heard/{k}": v for k, v in numbers(heard).items()}
+        for (kind, m), took in timed.items():
+            found[f"videos/{kind}/{m}"] = f"{took['videos']:.0f}"
+            for part in ("first", "later", "analysis"):
+                found[f"{part}/{kind}/{m}"] = f"{took[part]:.1f}"
         a.tex.write_text(tex({a.prefix + k: v for k, v in sorted(found.items())}))
     if a.plot is not None:
         a.plot.write_text(plot(t, "screens"))
