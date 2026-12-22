@@ -57,6 +57,7 @@ class Client:
     def __init__(self, base_url: str, timeout_s: float = 1800.0) -> None:
         self.base = base_url.rstrip("/")
         self.timeout = timeout_s
+        self._frames: list[Any] | None = None  # what the server's prompt cache starts with
 
     def healthy(self) -> bool:
         try:
@@ -65,14 +66,36 @@ class Client:
         except (OSError, urllib.error.URLError):
             return False
 
-    def chat(self, content: list[Any], *, max_tokens: int = 16, seed: int = 0) -> Reply:
+    def chat(self, content: list[Any], *, max_tokens: int = 16) -> Reply:
+        """Ask one question from scratch: it pays for its whole prompt."""
+        return self._post(content, max_tokens, cache=False)
+
+    def chat_shared(self, content: list[Any], *, max_tokens: int = 16) -> Reply:
+        """Ask a question whose frames the last one may have shown, without paying for them again.
+
+        ``content`` is the frames and then one text part. The frames go first on their own, from
+        scratch when they are new, which leaves the server's prompt cache cut right behind the
+        last frame. Without that the cut would fall wherever this question stops sharing words
+        with the last one, and the answer's probabilities would depend on what was asked before
+        (measured: up to 0.07 in the winning letter's log-probability, enough to flip a tie).
+        """
+        frames, before = content[:-1], self._frames
+        if not frames:
+            return self.chat(content, max_tokens=max_tokens)
+        self._post(frames, 1, cache=frames == before)
+        reply = self._post(content, max_tokens, cache=True)
+        self._frames = frames
+        return reply
+
+    def _post(self, content: list[Any], max_tokens: int, *, cache: bool) -> Reply:
+        self._frames = None
         body = {
             "messages": [{"role": "user", "content": content}],
             "temperature": 0.0,
             "top_k": 1,
             "max_tokens": max_tokens,
-            "seed": seed,
-            "cache_prompt": False,  # every question pays for its own prompt
+            "seed": 0,
+            "cache_prompt": cache,
             "stream": False,
         }
         req = urllib.request.Request(

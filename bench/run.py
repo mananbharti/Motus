@@ -13,7 +13,11 @@ estimates only, rows in plans.jsonl). Conditions:
 
 Times are comparable across methods: each video is read into the page cache before any method
 opens it, and the model answers warm-up requests before the first timed one. Preparation times
-are left out when the cache was filled by several jobs at once (``bench.prep``).
+are left out when the cache was filled by several jobs at once (``bench.prep``), and all times
+with ``--untimed``. That mode is for accuracy runs: frames are extracted ahead of the model, and
+questions that show it the same frames do so from its prompt cache (``Client.chat_shared``).
+Accuracy is compared within that mode only: timed runs evaluate prompts in other batches, which
+can tip a near-tie the other way (1 of 21 answers when tried on Qwen3-VL-2B).
 """
 
 from __future__ import annotations
@@ -24,15 +28,18 @@ import itertools
 import json
 import logging
 import platform
+import signal
 import subprocess
 import sys
 import time
 from collections import defaultdict
 from collections.abc import Iterator
-from contextlib import contextmanager, nullcontext
-from dataclasses import asdict
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from queue import Queue
+from threading import Thread
 from typing import Any
 
 import av
@@ -59,6 +66,7 @@ from motus.transcript import Transcript, read_subtitle_file
 log = logging.getLogger("bench.run")
 RESULTS = Path(__file__).resolve().parent / "results"
 KEY = ("qid", "method", "budget", "match", "subtitles")
+TIMES = ("prep_s", "select_s", "extract_s", "prompt_ms", "predicted_ms", "vlm_s")
 
 
 def _git() -> dict[str, Any]:
@@ -191,6 +199,97 @@ def _transcript(q: Question, cache: dict[Path, Transcript | None]) -> Transcript
     return cache[q.subtitles]
 
 
+@dataclass
+class Item:
+    """One question for one method and budget, ready for the model."""
+
+    question: Question
+    row: dict[str, Any]
+    content: list[Any] | None  # None when the method failed (the row says how)
+    last_of_video: bool
+
+
+def _items(
+    args: argparse.Namespace,
+    qs: list[Question],
+    chosen: list[Method],
+    done: set[tuple[Any, ...]],
+    model: GridCost | None,
+    shared: bool,
+) -> Iterator[Item]:
+    """Select and extract the frames for everything still to be asked. A video's questions come
+    one after another for each method and budget: most methods show them the same frames."""
+    transcripts: dict[Path, Transcript | None] = {}
+    frames = Frames()
+    for path, group in itertools.groupby(qs, key=lambda q: q.path):
+        todo = [
+            (m, q, key)
+            for (m, b), q in itertools.product(itertools.product(chosen, args.budgets), list(group))
+            if (key := (q.qid, m.name, b, args.match, args.subtitles)) not in done
+        ]
+        if not todo:
+            continue
+        _read_through(path)
+        v = probe(path).video
+        cap = None
+        for i, (method, q, key) in enumerate(todo, 1):
+            budget = key[2]
+            if args.match == "tokens" and model is not None:
+                cap = budget * model.tokens(*fit(v.width, v.height, DEFAULT_SIDE))
+            row: dict[str, Any] = dict(zip(KEY, key, strict=True))
+            row |= {
+                "task": q.task,
+                "split": args.split,
+                "video": q.video,
+                "gold": q.answer,
+                "meta": q.meta,
+            }
+            content = None
+            try:
+                plan = method.plan(q, Request(budget, args.subtitles != "none", cap, model))
+                shots, extract_s = frames.get(path, plan)
+            except Exception as e:  # a method failing on a video is a result, not a crash
+                log.exception("%s failed on %s", method.name, q.video)
+                row |= {"error": f"{type(e).__name__}: {e}", "correct": False}
+            else:
+                row |= {
+                    "frames": [[round(t, 3), side] for t, side in plan.frames],
+                    "sizes": [list(s) for _, _, s in shots],
+                    "visual_tokens": sum(model.tokens(*s) for _, _, s in shots) if model else None,
+                    "token_cap": cap,
+                    "prep_s": None if shared else round(plan.prep_s, 4),
+                    "select_s": round(plan.select_s, 4),
+                    "extract_s": round(extract_s, 4),
+                    "notes": list(plan.notes),
+                }
+                subs = None
+                if args.subtitles != "none":
+                    tr = _transcript(q, transcripts)
+                    subs = prompt.subtitle_text(tr, [t for t, _, _ in shots], args.subtitles)
+                content = prompt.build(q, [(t, jpeg) for t, jpeg, _ in shots], subs)
+            yield Item(q, row, content, i == len(todo))
+
+
+def _ahead(items: Iterator[Item], n: int) -> Iterator[Item]:
+    """The same items, produced up to ``n`` ahead on another thread, so the model never waits
+    for frames. Only for runs that log no times."""
+    queue: Queue[Item | BaseException | None] = Queue(n)
+
+    def produce() -> None:
+        try:
+            for item in items:
+                queue.put(item)
+            queue.put(None)
+        except BaseException as e:  # re-raised where the items are consumed
+            queue.put(e)
+
+    Thread(target=produce, daemon=True, name="frames").start()
+    while (got := queue.get()) is not None:
+        if isinstance(got, BaseException):
+            raise got
+        yield got
+
+
 def run(args: argparse.Namespace) -> Path:
     loaded = load(args.task, args.split, args.data, args.durations)
     qs = loaded.questions
@@ -239,6 +338,7 @@ def run(args: argparse.Namespace) -> Path:
         "cpu": _cpu(),
         "gpu": _gpu(),
         "token_cost": asdict(model) if model else None,
+        "times": "left out: run untimed" if args.untimed else "measured",
         "prep_times": "left out: prepared in parallel" if shared else "measured",
         "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
@@ -255,88 +355,37 @@ def run(args: argparse.Namespace) -> Path:
         len(loaded.missing_videos),
     )
 
-    sizes: dict[Path, tuple[int, int]] = {}
-    transcripts: dict[Path, Transcript | None] = {}
-    frames = Frames()
     score: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    items = _items(args, qs, chosen, done, model, shared)
     with _backend(args, out, meta) as client, rows_path.open("a") as sink:
-        for q in qs:
-            keys = [
-                (m, (q.qid, m.name, b, args.match, args.subtitles))
-                for m in chosen
-                for b in args.budgets
-            ]
-            todo = [(m, key) for m, key in keys if key not in done]
-            if not todo:
-                continue
-            if q.path not in sizes:
-                _read_through(q.path)
-                v = probe(q.path).video
-                sizes = {q.path: (v.width, v.height)}
-            w, h = sizes[q.path]
-            tr = _transcript(q, transcripts) if args.subtitles != "none" else None
-            for method, key in todo:
-                budget = key[2]
-                cap = None
-                if args.match == "tokens" and model is not None:
-                    cap = budget * model.tokens(*fit(w, h, DEFAULT_SIDE))
-                req = Request(budget, args.subtitles != "none", cap, model)
-                row: dict[str, Any] = dict(zip(KEY, key, strict=True))
+        for item in _ahead(items, 8) if args.untimed else items:
+            q, row, content = item.question, item.row, item.content
+            if client is not None and content is not None:
+                if "warm_up_s" not in meta:
+                    meta["warm_up_s"] = _warm_up(client, max(args.budgets))
+                ask = client.chat_shared if args.untimed else client.chat
+                reply = ask(content, max_tokens=args.max_tokens)
+                pred = prompt.parse_answer(reply.text, q.options)
                 row |= {
-                    "task": q.task,
-                    "split": args.split,
-                    "video": q.video,
-                    "gold": q.answer,
-                    "meta": q.meta,
+                    "reply": reply.text,
+                    "pred": pred,
+                    "correct": pred == q.answer,
+                    "prompt_tokens": reply.prompt_tokens,
+                    "completion_tokens": reply.completion_tokens,
+                    "prompt_ms": reply.prompt_ms,
+                    "predicted_ms": reply.predicted_ms,
+                    "vlm_s": round(reply.wall_s, 4),
                 }
-                try:
-                    plan = method.plan(q, req)
-                    shots, extract_s = frames.get(q.path, plan)
-                except Exception as e:  # a method failing on a video is a result, not a crash
-                    log.exception("%s failed on %s", method.name, q.video)
-                    row |= {"error": f"{type(e).__name__}: {e}", "correct": False}
-                    sink.write(json.dumps(row) + "\n")
-                    sink.flush()
-                    continue
-                row |= {
-                    "frames": [[round(t, 3), side] for t, side in plan.frames],
-                    "sizes": [list(s) for _, _, s in shots],
-                    "visual_tokens": sum(model.tokens(*s) for _, _, s in shots) if model else None,
-                    "token_cap": cap,
-                    "prep_s": None if shared else round(plan.prep_s, 4),
-                    "select_s": round(plan.select_s, 4),
-                    "extract_s": round(extract_s, 4),
-                    "notes": list(plan.notes),
-                }
-                if client is not None:
-                    if "warm_up_s" not in meta:
-                        meta["warm_up_s"] = _warm_up(client, max(args.budgets))
-                    times = [t for t, _, _ in shots]
-                    subs = prompt.subtitle_text(tr, times, args.subtitles)
-                    content = prompt.build(q, [(t, jpeg) for t, jpeg, _ in shots], subs)
-                    reply = client.chat(content, max_tokens=args.max_tokens)
-                    pred = prompt.parse_answer(reply.text, q.options)
-                    row |= {
-                        "reply": reply.text,
-                        "pred": pred,
-                        "correct": pred == q.answer,
-                        "prompt_tokens": reply.prompt_tokens,
-                        "completion_tokens": reply.completion_tokens,
-                        "prompt_ms": reply.prompt_ms,
-                        "predicted_ms": reply.predicted_ms,
-                        "vlm_s": round(reply.wall_s, 4),
-                    }
-                    s = score[f"{method.name}@{budget}"]
-                    s[0] += int(row["correct"])
-                    s[1] += 1
-                sink.write(json.dumps(row) + "\n")
-                sink.flush()
-            if client is not None:
-                log.info(
-                    "%s  %s",
-                    q.qid,
-                    "  ".join(f"{k} {a}/{n}" for k, (a, n) in sorted(score.items())),
-                )
+                s = score[f"{row['method']}@{row['budget']}"]
+                s[0] += int(row["correct"])
+                s[1] += 1
+            if args.untimed:
+                row |= {k: None for k in TIMES if k in row}
+            sink.write(json.dumps(row) + "\n")
+            sink.flush()
+            if item.last_of_video and client is not None:
+                line = "  ".join(f"{k} {a}/{n}" for k, (a, n) in sorted(score.items()))
+                log.info("%s  %s", q.video, line)
     meta["finished"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     (out / "run.json").write_text(json.dumps(meta, indent=1) + "\n")
     return out
@@ -359,6 +408,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument(
         "--server-url", help="use a running OpenAI-compatible server instead of starting one"
     )
+    p.add_argument(
+        "--untimed", action="store_true", help="accuracy only: as fast as possible, log no times"
+    )
     p.add_argument("--max-tokens", type=int, default=16, help="reply length cap")
     p.add_argument("--name", help="results folder name (default from the condition)")
     p.add_argument("--out", type=Path, help="results root (default bench/results)")
@@ -367,9 +419,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--cache", type=Path, default=Path("bench/cache"))
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    with nullcontext():
-        out = run(args)
-    print(out)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so the model server stops as well
+    print(run(args))
 
 
 if __name__ == "__main__":

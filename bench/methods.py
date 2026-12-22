@@ -6,8 +6,10 @@ sends every method's frames through the same decoder, resize, JPEG encoder and p
 is cached on disk together with the time it took, so its cost is measured once and reported
 with every question about that video.
 
-Baselines (master doc 6.1), all at DEFAULT_SIDE on the longer side:
+Baselines (master doc 6.1), all at DEFAULT_SIDE on the longer side unless named otherwise:
   uniform     N frames at the centres of N equal slices of the video
+  uniform-224, uniform-896  the same at another size; when tokens are matched, as many frames as
+              the tokens of N frames at DEFAULT_SIDE buy, so frames are traded for resolution
   fps1        1 frame per second (mid-second), thinned evenly to N
   keyframe    the codec's keyframes (I/IDR), thinned evenly to N or topped up in the widest gaps
   scene       FFmpeg's scene score, select='gt(scene,0.3)', the cut frames plus the first frame
@@ -42,6 +44,7 @@ from bench import external
 from bench.tasks import Question
 from motus import asr as speech
 from motus.allocator import AllocatorConfig
+from motus.frames import fit
 from motus.index import VideoIndex, index_video, video_id
 from motus.packets import read_tier0
 from motus.probe import probe
@@ -102,14 +105,20 @@ class Method:
 
 
 class Uniform(Method):
-    name = "uniform"
+    def __init__(self, side: int = DEFAULT_SIDE) -> None:
+        self.name = "uniform" if side == DEFAULT_SIDE else f"uniform-{side}"
+        self.side = side
 
     def plan(self, q: Question, req: Request) -> Plan:
         start = time.perf_counter()
+        video = probe(q.path).video
         d = _duration(q.path)
         n = req.budget
+        if self.side != DEFAULT_SIDE and req.token_cap is not None and req.model is not None:
+            each = req.model.tokens(*fit(video.width, video.height, self.side))
+            n = max(1, req.token_cap // each)
         times = [(k + 0.5) * d / n for k in range(n)]
-        return Plan(tuple((t, DEFAULT_SIDE) for t in times), 0.0, time.perf_counter() - start)
+        return Plan(tuple((t, self.side) for t in times), 0.0, time.perf_counter() - start)
 
 
 class Fps(Method):
@@ -412,6 +421,8 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
     flat = AllocatorConfig(tiers=(448, 448, 448))
     return {
         "uniform": Uniform,
+        "uniform-224": lambda: Uniform(224),
+        "uniform-896": lambda: Uniform(896),
         "fps1": Fps,
         "keyframe": lambda: Keyframes(cache),
         "scene": lambda: Scene(cache),

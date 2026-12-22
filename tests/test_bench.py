@@ -60,6 +60,13 @@ def test_baselines_on_a_clip_with_known_cuts(clip: Clip, tmp_path: Path) -> None
     q = question(clip("h264_mp4"))
     req = Request(budget=4, subtitles=False)
     uni = Uniform().plan(q, req)
+    cost = GridCost("m", cell=32, min_tokens=1, max_tokens=4096, extra=2)
+    cap = 4 * cost.tokens(320, 180)  # the clip's own size: never enlarged
+    for side, frames in ((224, cap // cost.tokens(224, 126)), (896, 4)):
+        same = Uniform(side).plan(q, req)
+        assert [s for _, s in same.frames] == [side] * req.budget  # as many frames, other tokens
+        traded = Uniform(side).plan(q, Request(4, False, cap, cost))
+        assert [s for _, s in traded.frames] == [side] * frames  # as many tokens, other frames
     assert [t for t, _ in uni.frames] == pytest.approx([1.0, 3.0, 5.0, 7.0])
     assert {side for _, side in uni.frames} == {DEFAULT_SIDE}
     assert len(Fps().plan(q, req).frames) == 4
@@ -342,6 +349,21 @@ def test_run_end_to_end(
 
     (tmp_path / "cache" / prep.MARK).touch()  # as bench.prep leaves it
     go("--plan-only", "--name", "later")
+    calls = len(FakeVLM.seen)
+    assert not any(body["cache_prompt"] for body in FakeVLM.seen)
+    go("--untimed", "--name", "busy")
+    warm = len(json.loads((tmp_path / "results" / "busy" / "run.json").read_text())["warm_up_s"])
+    sent = [(b["cache_prompt"], b["messages"][0]["content"]) for b in FakeVLM.seen[calls:]][warm:]
+    assert len(sent) == 2 * len(rows)  # the frames alone, then the frames and the question
+    known: list[object] = []
+    for (cached, frames), (again, full) in zip(sent[::2], sent[1::2], strict=True):
+        assert again and full[:-1] == frames and "Question: " in full[-1]["text"]
+        assert cached == (frames == known)  # new frames always start from scratch
+        known = frames
+    assert sum(cached for cached, _ in sent[::2]) >= 4  # uniform and keyframe repeat theirs
+    busy = (tmp_path / "results" / "busy" / "rows.jsonl").read_text().splitlines()
+    assert len(busy) == len(rows)
+    assert all(json.loads(line)[k] is None for line in busy for k in run.TIMES)
     later = tmp_path / "results" / "later"
     plans = [json.loads(line) for line in (later / "plans.jsonl").read_text().splitlines()]
     assert {r["prep_s"] for r in plans} == {None} and {r["prep_s"] for r in rows} != {None}
