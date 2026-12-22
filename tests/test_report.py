@@ -94,3 +94,59 @@ def test_report_prints_answers_and_writes_numbers(
 def test_curves_have_a_point_for_every_budget() -> None:
     got = report.curves(report.table(rows()), "screens", ["scout-320", "nobody"])
     assert got == {"scout-320": [(800.0, pytest.approx(2 / 3)), (1600.0, pytest.approx(2 / 3))]}
+
+
+def test_asking_again_pays_for_what_is_new() -> None:
+    sure, unsure = {"A": 0.9, "B": 0.1}, {"A": 0.6, "B": 0.4}
+
+    def asked(i: int, *beliefs: dict[str, float]) -> list[dict[str, Any]]:
+        out = []
+        for n, p in zip((8, 16, 32), beliefs, strict=True):
+            shown = {"frames": [[0.0, 320]] * n, "prompt_tokens": 80 + 70 * n, "p": p}
+            out.append(row("screens", "scout-320-again", n, i, n > 8, **shown))
+        return out
+
+    t = report.table([*asked(0, sure, sure, sure), *asked(3, unsure, unsure, unsure)])
+    report.ask_again(t, "screens", "scout-320")
+    cell = t["screens", "scout-320-asks", 32]
+    first, second = cell["screens-0"], cell["screens-3"]
+    assert (first["calls"], first["correct"], first["prompt_tokens"]) == (1, False, 640)
+    assert first["new_tokens"] == 640
+    assert (second["calls"], second["correct"]) == (3, True)
+    assert second["prompt_tokens"] == 640 + 1200 + 2320
+    assert second["new_tokens"] == pytest.approx(80 + 70 * 32 + 2 * 80)
+    found = report.numbers(t)
+    assert found["calls/screens/scout-320-asks/32"] == "2.0"
+    assert found["tokens/screens/scout-320-asks/32"] == "2,400"
+
+    untold = report.table([row("screens", "scout-320-again", n, 0, True) for n in (8, 16, 32)])
+    report.ask_again(untold, "screens", "scout-320")  # an old run, without beliefs
+    assert ("screens", "scout-320-asks", 32) not in untold
+
+
+def test_runs_with_speech_are_kept_apart(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    said = []
+    for i in range(30):
+        said += [
+            row("talks", "scout-320+speech", 8, i, i % 3 > 0, subtitles="budgeted"),
+            row("talks", "uniform-320+speech", 8, i, False, subtitles="budgeted"),
+            row("talks", "uniform-320", 8, i, False, subtitles="budgeted"),
+        ]
+    (tmp_path / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows() + said))
+    readme = tmp_path / "README.md"
+    readme.write_text("# T\n<!-- results:start -->\nold\n<!-- results:end -->\nrest\n")
+    tex = tmp_path / "numbers.tex"
+    report.main([str(tmp_path), "--tex", str(tex), "--prefix", "8b/", "--into", str(readme)])
+    out = capsys.readouterr().out
+    assert "### 6. What is said" in out and "| +66.7 [+66.7, +66.7] | 20/0 |" in out
+    written = tex.read_text()
+    assert r"n@8b/heard/acc/talks/scout-320+speech/8\endcsname{66.7}" in written
+    assert r"n@8b/acc/screens/scout-320/8\endcsname{66.7}" in written
+    page = readme.read_text()
+    assert page.startswith("# T\n") and page.endswith("<!-- results:end -->\nrest\n")
+    assert "old" not in page and "| MOTUS | 66.7 |" in page and "Talks" not in page
+    readme.write_text("# nowhere\n")
+    with pytest.raises(SystemExit, match="no place"):
+        report.main([str(tmp_path), "--into", str(readme)])

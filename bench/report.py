@@ -21,6 +21,7 @@ from typing import Any
 
 import numpy as np
 
+from bench.methods import SPEECH
 from bench.score import cluster_ci, mcnemar, read
 
 Rows = dict[tuple[str, str, int], dict[str, dict[str, Any]]]  # (task, method, N) -> qid -> row
@@ -43,16 +44,54 @@ NAMES = {
     "motus": "First allocator, with motion vectors",
     "motus-fast": "First allocator, packets only",
 }
-TASKS = {"screens": "Screens (synthetic)", "videomme": "Video-MME", "egoschema": "EgoSchema"}
+TASKS = {
+    "screens": "Screens (synthetic)",
+    "videomme": "Video-MME",
+    "egoschema": "EgoSchema",
+    "talks": "Talks (synthetic)",
+}
+SURE = 0.8  # belief in an answer at which nobody asks again; set on the dev split
 
 
-def table(rows: Iterable[dict[str, Any]]) -> Rows:
-    """Rows by task, method and budget; only those of the protocol's condition."""
+def table(rows: Iterable[dict[str, Any]], subtitles: str = "none") -> Rows:
+    """Rows by task, method and budget; only those of one condition."""
     out: Rows = defaultdict(dict)
     for r in rows:
-        if "correct" in r and r["subtitles"] == "none" and r["match"] == "tokens":
+        if "correct" in r and r["subtitles"] == subtitles and r["match"] == "tokens":
             out[r["task"], r["method"], r["budget"]][r["qid"]] = r
     return out
+
+
+def ask_again(t: Rows, task: str, method: str, start: int = 8, most: int = 32) -> None:
+    """Add what an agent gets that asks once more, for twice the frames, for as long as the
+    model's belief in its answer is below ``SURE``: ``<method>-asks`` at budget ``most``.
+
+    Its rows are put together from runs whose larger budgets keep the frames of the smaller ones
+    (``<method>-again``). ``prompt_tokens`` counts every call in full, ``new_tokens`` only what
+    was not in an earlier call: the new frames, and the question again.
+    """
+    budgets = [n for n in (4, 8, 16, 32, 64) if start <= n <= most]
+    cells = [t.get((task, f"{method}-again", n), {}) for n in budgets]
+    for q in set.intersection(*(set(c) for c in cells)):
+        asked = [c[q] for c in cells]
+        if any("p" not in r for r in asked):
+            continue
+        a, b = asked[0], asked[-1]
+        more = len(b["frames"]) - len(a["frames"])
+        each = (b["prompt_tokens"] - a["prompt_tokens"]) / more if more else 0.0
+        question = a["prompt_tokens"] - each * len(a["frames"])
+        paid = fresh = 0.0
+        for calls, r in enumerate(asked, 1):
+            paid += r["prompt_tokens"]
+            fresh += r["prompt_tokens"] if calls == 1 else question
+            if calls > 1:
+                fresh += r["prompt_tokens"] - asked[calls - 2]["prompt_tokens"]
+            if max(r["p"].values()) >= SURE or calls == len(asked):
+                t[task, f"{method}-asks", most][q] = {
+                    **{k: r[k] for k in ("video", "correct", "meta", "frames")},
+                    **{"prompt_tokens": paid, "new_tokens": fresh, "calls": calls},
+                }
+                break
 
 
 @dataclass(frozen=True)
@@ -168,11 +207,13 @@ def families(t: Rows) -> dict[str, list[Versus]]:
         found = [versus(t, task, a, b, n) for b in others for n in (8, 16)]
         return [v for v in found if v is not None]
 
+    heard = [f"{m}{SPEECH}" for m in (EVEN, *TOOLS)]
     return {
         "1. Brief events": all_of("screens", OURS, [EVEN]),
         "2. Published tools": all_of("screens", OURS, TOOLS),
         "4. What looking is worth": all_of("screens", OURS, [NO_LOOKS]),
         "5. The master doc's allocator (gate P2)": all_of("videomme", "motus", ["uniform"]),
+        "6. What is said": all_of("talks", f"{OURS}{SPEECH}", heard),
     }
 
 
@@ -216,12 +257,14 @@ def caught(cell: dict[str, dict[str, Any]], seconds: float | None = None) -> flo
     return float(np.mean(hits)) if hits else None
 
 
-def main_table(t: Rows, budgets: Sequence[int] = (8, 16)) -> tuple[list[str], list[list[str]]]:
-    """Every method's accuracy on every set, with the difference to even sampling."""
+def main_table(
+    t: Rows, budgets: Sequence[int] = (8, 16), speech: str = ""
+) -> tuple[list[str], list[list[str]]]:
+    """Every method's accuracy on every set; ``speech`` is the ending of those shown it."""
     tasks = [k for k in TASKS if any(key[0] == k for key in t)]
     head = ["Method", *(f"{TASKS[k]}, N = {n}" for k in tasks for n in budgets)]
     body = []
-    for method, name in NAMES.items():
+    for method, name in ((f"{m}{speech}", name) for m, name in NAMES.items()):
         cells = []
         for task in tasks:
             for n in budgets:
@@ -245,6 +288,9 @@ def numbers(t: Rows) -> dict[str, str]:
             out[f"tokens/{at}"] = f"{np.mean([r['prompt_tokens'] for r in cell.values()]):,.0f}"
         if all("frames" in r for r in cell.values()):
             out[f"frames/{at}"] = f"{np.mean([len(r['frames']) for r in cell.values()]):.0f}"
+        if all("calls" in r for r in cell.values()):
+            out[f"new/{at}"] = f"{np.mean([r['new_tokens'] for r in cell.values()]):,.0f}"
+            out[f"calls/{at}"] = f"{np.mean([r['calls'] for r in cell.values()]):.1f}"
         if task in ("screens", "talks"):
             for seconds in (None, *sorted({float(r["meta"]["seconds"]) for r in cell.values()})):
                 share = caught(cell, seconds)
@@ -252,6 +298,7 @@ def numbers(t: Rows) -> dict[str, str]:
                 if share is not None:
                     out[f"caught/{where}"] = f"{100 * share:.0f}"
     pairs = {(OURS, m) for _, m, _ in t} | {("motus", "uniform"), ("scout", "uniform")}
+    pairs |= {(f"{OURS}{SPEECH}", m) for _, m, _ in t} | {(f"{OURS}-asks", m) for _, m, _ in t}
     for task, n in sorted({(k, n) for k, _, n in t}):
         for a, b in sorted(pairs):
             v = versus(t, task, a, b, n) if a != b else None
@@ -313,20 +360,40 @@ def markdown(head: Sequence[str], body: Iterable[Sequence[str]]) -> str:
     return "\n".join([rows[0], "|---|" + "---:|" * (len(head) - 1), *rows[1:]]) + "\n"
 
 
+def between(path: Path, text: str) -> None:
+    """Put ``text`` between the two ``results`` marks of a Markdown file."""
+    page = path.read_text()
+    start, end = "<!-- results:start -->\n", "<!-- results:end -->"
+    if page.count(start) != 1 or page.count(end) != 1:
+        raise SystemExit(f"{path} has no place for results")
+    path.write_text(page[: page.index(start) + len(start)] + text + page[page.index(end) :])
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="python -m bench.report")
-    p.add_argument("runs", type=Path, nargs="+", help="run folders")
+    p.add_argument("runs", type=Path, nargs="+", help="run folders, all of one model")
     p.add_argument("--tex", type=Path, help="also write every number for the paper to this file")
+    p.add_argument("--prefix", default="", help="goes before the numbers' names, e.g. 8b/")
+    p.add_argument("--into", type=Path, help="also put the table of accuracies into this README")
     a = p.parse_args(argv)
     files = [r / "rows.jsonl" for r in a.runs if (r / "rows.jsonl").is_file()]
     if not files:
         raise SystemExit("no rows.jsonl found")
-    t = table(read(files))
+    t, heard = table(read(files)), table(read(files), "budgeted")
+    for method in (OURS, EVEN):
+        ask_again(t, "screens", method)
     print(answers(t))
-    head, body = main_table(t)
-    print("### Accuracy, %\n\n" + markdown(head, body))
+    accuracies = markdown(*main_table(t))
+    print("### Accuracy, %\n\n" + accuracies)
+    if heard:
+        print("## With matching speech, from the same tokens\n\n" + answers(heard))
+        print("### Accuracy, %\n\n" + markdown(*main_table(heard, speech=SPEECH)))
+        print("### Without it in the prompt, %\n\n" + markdown(*main_table(heard)))
     if a.tex is not None:
-        a.tex.write_text(tex(dict(sorted(numbers(t).items()))))
+        found = numbers(t) | {f"heard/{k}": v for k, v in numbers(heard).items()}
+        a.tex.write_text(tex({a.prefix + k: v for k, v in sorted(found.items())}))
+    if a.into is not None:
+        between(a.into, "\n" + accuracies + "\n")
 
 
 if __name__ == "__main__":
