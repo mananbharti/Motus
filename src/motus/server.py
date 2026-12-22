@@ -17,6 +17,7 @@ import os
 import shutil
 import subprocess
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal, ParamSpec
 from urllib.parse import unquote, urlparse
@@ -28,6 +29,7 @@ from mcp.server.mcpserver import Image, MCPServer
 from motus import __version__, errors
 from motus.allocator import AllocatorConfig
 from motus.branding import MCP_SERVER_NAME, PROJECT_NAME
+from motus.excerpts import Line, estimate_tokens, matching, weave
 from motus.frames import fit
 from motus.index import (
     VideoIndex,
@@ -50,7 +52,8 @@ only those frames.
 2. get_video_overview(video_id) before spending frames: segments, sound changes and speech,
    without pixels.
 3. query_frames(video_id) for a first look at the whole video: 16 small frames by default.
-   Pass your question as `query`: times it names and speech that matches it count.
+   Pass your question as `query`: times it names and speech that matches it count, and you get
+   that speech between the frames.
 4. If that does not settle it, call query_frames again: with t0 and t1 around a moment, with
    `seen` (the times you have) for other frames, or with a larger max_side for small print.
 5. get_transcript / search_moments for what is said.
@@ -62,6 +65,7 @@ DOWNLOAD_TIMEOUT_S = 1800
 BUDGET = 16  # frames, and
 SIDE = 320  # their longer side unless the caller wants others: as the benchmark tests them
 MOST = 256  # frames in one answer
+SPEECH = 0.4  # at most this share of the tokens goes to speech that matches the query
 Model = Literal["claude", "claude-standard", "gpt", "gpt-4o", "gemini", "gemini-low"]
 P = ParamSpec("P")
 
@@ -199,10 +203,12 @@ def _frames_payload(
     seen: list[float] | None = None,
     max_tokens: int | None = None,
     target_model: Model = "claude",
+    speech: bool = True,
     inline: bool = True,
 ) -> list[Any]:
-    """A line of facts, then a time and an image per frame. Everything here costs the reader
-    tokens, so images carry nothing but their time; paths come with the frame's novelty."""
+    """A line of facts, then a time and an image per frame, with speech that matches the query
+    where it belongs between them. Everything here costs the reader tokens, so images carry
+    nothing but their time; paths come with the frame's novelty."""
     if budget is not None and not 1 <= budget <= MOST:
         raise errors.invalid_argument("budget", f"must be between 1 and {MOST}")
     if t0 is not None and t1 is not None and t1 <= t0:
@@ -220,17 +226,30 @@ def _frames_payload(
             why = f"one frame of {side} px costs {target_model} {each} tokens"
             raise errors.invalid_argument("max_tokens", why)
         n = min(max_tokens // each, MOST if budget is None else budget)
-    notes: list[str] = []
-    alloc = ix.allocate(
-        n,
-        t0=t0,
-        t1=t1,
-        query=query,
-        config=AllocatorConfig(tiers=(side, side, side)),
-        scout=Scout(),
-        seen=seen or (),
-        notes=notes,
-    )
+    heard, said = None, []
+    if speech and query and ix.transcript is not None:
+        heard = replace(ix.transcript, cues=tuple(ix.transcript.between(t0, t1)))
+        said = matching(heard, query, int(SPEECH * (max_tokens or n * each)))
+    while True:
+        notes: list[str] = []
+        alloc = ix.allocate(
+            n,
+            t0=t0,
+            t1=t1,
+            query=query,
+            config=AllocatorConfig(tiers=(side, side, side)),
+            scout=Scout(),
+            seen=seen or (),
+            notes=notes,
+        )
+        lines = weave(heard, said, [f.t for f in alloc.frames]) if heard and said else []
+        words = sum(estimate_tokens(_said(x)) for x in lines)
+        if max_tokens is None or n * each + words <= max_tokens:
+            break
+        if n == 1:
+            lines, words = [], 0
+            break
+        n = max(1, min(n - 1, (max_tokens - words) // each))
     if not alloc.frames:
         notes.append("no frames in that time range" + (" besides those seen" if seen else ""))
     paths = ix.frame_files(alloc.frames)
@@ -239,18 +258,29 @@ def _frames_payload(
         "frames": len(paths),
         "image_tokens": {target_model: each * len(paths)},
     }
+    if lines:
+        head["speech_tokens"] = words
     if notes:
         head["notes"] = notes
     if not inline:
+        if lines:
+            head["speech"] = [[round(x.t, 3), x.words] for x in lines]
         head["frames"] = [
             {"t": round(f.t, 3), "novelty": round(f.novelty, 3), "path": str(p)}
             for f, p in zip(alloc.frames, paths, strict=True)
         ]
         return [json.dumps(head)]
     out: list[Any] = [json.dumps(head)]
-    for f, p in zip(alloc.frames, paths, strict=True):
-        out += [f"t={f.t:.3f} s", Image(data=p.read_bytes(), format="jpeg")]
+    for i in range(len(paths) + 1):
+        out += [_said(x) for x in lines if x.after == i]
+        if i < len(paths):
+            image = Image(data=paths[i].read_bytes(), format="jpeg")
+            out += [f"t={alloc.frames[i].t:.3f} s", image]
     return out
+
+
+def _said(line: Line) -> str:
+    return f't={line.t:.3f} s, speech: "{line.words}"'
 
 
 def _transcript_payload(ix: VideoIndex, t0: float | None, t1: float | None) -> dict[str, Any]:
@@ -322,17 +352,19 @@ def build_server(cache: str | Path | None = None) -> MCPServer:
         seen: list[float] | None = None,
         max_tokens: int | None = None,
         target_model: Model = "claude",
+        speech: bool = True,
         inline: bool = True,
     ) -> Any:
         """Frames chosen for the time range [t0, t1] (whole video by default), each with its exact
         timestamp. Brief and unusual moments come first, and no long stretch goes without a frame.
 
         budget: how many frames (default 16). max_tokens: instead, as many frames as cost at most
-        this many image tokens in target_model. query: your question; times it names and moments
-        where the speech matches it count for more. seen: timestamps you already have, to get
-        other frames. max_side: longer side of the frames in pixels (default 320, or more where
-        target_model charges no more for it); raise it, to 1280 say, to read small print in a few
-        frames. inline=False: file paths, not images."""
+        this many tokens in target_model. query: your question; times it names and moments where
+        the speech matches it count for more, and what is said there stands between the frames
+        (speech=False: frames only). seen: timestamps you already have, to get other frames.
+        max_side: longer side of the frames in pixels (default 320, or more where target_model
+        charges no more for it); raise it, to 1280 say, to read small print in a few frames.
+        inline=False: file paths, not images."""
 
         def work() -> list[Any]:
             return _frames_payload(
@@ -345,6 +377,7 @@ def build_server(cache: str | Path | None = None) -> MCPServer:
                 seen=seen,
                 max_tokens=max_tokens,
                 target_model=target_model,
+                speech=speech,
                 inline=inline,
             )
 
@@ -385,8 +418,8 @@ def build_server(cache: str | Path | None = None) -> MCPServer:
         detail: Literal["fast", "full"] = "fast",
         whisper_model: str = "base",
     ) -> Any:
-        """One shot: index if needed, then the overview, the chosen frames and the speech that
-        matters (the best matches to the query, or the start of the transcript).
+        """One shot: index if needed, then the overview and the chosen frames, with the speech
+        that matches the query between them, or else the start of the transcript.
         whisper_model: as for index_video."""
 
         def work() -> list[Any]:
@@ -396,19 +429,13 @@ def build_server(cache: str | Path | None = None) -> MCPServer:
             overview = ix.overview()
             speech: dict[str, Any] = {"status": "none"}
             if ix.transcript is not None:
-                if query:
-                    hits = search(ix.transcript, query, top_k=3)
-                    speech = {
-                        "status": "best matches to the query",
-                        "moments": [[round(h.t0, 2), round(h.t1, 2), h.text] for h in hits],
-                    }
+                if query and search(ix.transcript, query, top_k=1):
+                    speech = {"status": "what matches the query stands between the frames"}
                 else:
                     text = ix.transcript.text()
-                    cut = len(text) > 2000
-                    speech = {
-                        "status": "start of transcript" + (" (truncated)" if cut else ""),
-                        "text": text[:2000],
-                    }
+                    status = "nothing said matches the query; " if query else ""
+                    status += "start of transcript" + (" (truncated)" if len(text) > 2000 else "")
+                    speech = {"status": status, "text": text[:2000]}
             frames = _frames_payload(ix, budget=budget, query=query)
             head = {"overview": overview, "speech": speech}
             return [json.dumps(head), *frames]

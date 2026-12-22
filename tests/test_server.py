@@ -60,7 +60,13 @@ def error_code(result: types.CallToolResult) -> str:
 def times(result: types.CallToolResult) -> list[float]:
     assert not result.is_error
     texts = [c.text for c in result.content if isinstance(c, types.TextContent)]
-    return [float(x[2:-2]) for x in texts if x.startswith("t=")]
+    return [float(x[2:-2]) for x in texts if x.startswith("t=") and x.endswith(" s")]
+
+
+def said(result: types.CallToolResult) -> list[str]:
+    assert not result.is_error
+    texts = [c.text for c in result.content if isinstance(c, types.TextContent)]
+    return [x for x in texts if x.startswith("t=") and "speech:" in x]
 
 
 def images(result: types.CallToolResult) -> list[Image.Image]:
@@ -185,8 +191,38 @@ def test_analyze_video_one_shot(server: Any, lesson: Path) -> None:
     )
     assert not r.is_error
     head = body(r)
-    assert head["overview"]["segments"] and head["speech"]["moments"][0][0] >= 5.0
-    assert body(r, 1)["frames"] == len(times(r)) == len(images(r)) == 3
+    assert head["overview"]["segments"] and "between the frames" in head["speech"]["status"]
+    assert body(r, 1)["frames"] == len(images(r)) == 3 and any("spark plug" in x for x in said(r))
+    args = {"path_or_url": str(lesson), "query": "zebra", "budget": 3}
+    r = call(server, "analyze_video", args)
+    assert "nothing said matches" in body(r)["speech"]["status"] and body(r)["speech"]["text"]
+    assert said(r) == []
+
+
+def test_speech_stands_between_the_frames(server: Any, lesson: Path) -> None:
+    vid = body(call(server, "index_video", {"path_or_url": str(lesson)}))["video_id"]
+    ask = {"video_id": vid, "query": "what is the spark plug gap?"}
+    r = call(server, "query_frames", {**ask, "budget": 8})
+    texts = [c.text if isinstance(c, types.TextContent) else None for c in r.content]
+    lines = [i for i, x in enumerate(texts) if x and "speech:" in x]
+    assert lines and "spark plug" in " ".join(str(texts[i]) for i in lines)
+    assert 0 < body(r)["speech_tokens"] < 100 and len(images(r)) == 8
+    for i in lines:  # after the frames that came before it, before those that follow
+        t = float(str(texts[i]).split()[0].removeprefix("t="))
+        shown = [float(str(x).split()[0].removeprefix("t=")) for x in texts[1:i] if x]
+        later = [float(str(x).split()[0].removeprefix("t=")) for x in texts[i + 1 :] if x]
+        assert all(x <= t + 1 for x in shown) and all(x >= t for x in later)
+    assert said(call(server, "query_frames", {**ask, "budget": 8, "speech": False})) == []
+    assert said(call(server, "query_frames", {**ask, "t1": 2.0})) == []  # said later
+    paths = body(call(server, "query_frames", {**ask, "inline": False}))
+    assert any(t >= 5.0 and "spark plug" in words for t, words in paths["speech"])
+
+    each = 12 * 7
+    r = call(server, "query_frames", {**ask, "max_tokens": 6 * each})
+    assert said(r) and len(images(r)) == 5
+    assert body(r)["image_tokens"]["claude"] + body(r)["speech_tokens"] <= 6 * each
+    r = call(server, "query_frames", {**ask, "max_tokens": each})
+    assert said(r) == [] and len(images(r)) == 1  # no room for both
 
 
 def test_structured_errors(server: Any, lesson: Path, monkeypatch: pytest.MonkeyPatch) -> None:
