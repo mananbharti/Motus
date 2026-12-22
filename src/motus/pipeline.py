@@ -40,6 +40,7 @@ from motus.novelty import (
 )
 from motus.packets import VideoPackets, read_tier0
 from motus.probe import MediaInfo, probe
+from motus.shares import Shares, allocate_shares
 from motus.transcript import Transcript, load_transcript, relevance, semantic_shifts
 
 Detail = Literal["fast", "full"]
@@ -192,21 +193,38 @@ def choose(
     t0: float | None = None,
     t1: float | None = None,
     config: AllocatorConfig = AllocatorConfig(),
+    shares: Shares | None = None,
     notes: list[str] | None = None,
 ) -> Allocation:
-    """Allocate ``budget`` frames within ``[t0, t1]`` from cached signals."""
+    """Allocate ``budget`` frames within ``[t0, t1]`` from cached signals, by the doc's segments
+    or, when ``shares`` are given, by :mod:`motus.shares`."""
     eligible = ~hidden
     if t0 is not None:
         eligible &= t >= t0
     if t1 is not None:
         eligible &= t <= t1
-    weight = None
+    weight = match = None
     if query:
         if transcript is None:
             if notes is not None:
                 notes.append("query given but there is no transcript: query reweighting skipped")
         else:
-            weight = 1.0 + query_weight * relevance(transcript, query, t)
+            match = relevance(transcript, query, t)
+            weight = 1.0 + query_weight * match
+    if shares is not None:
+        return allocate_shares(
+            t,
+            novelty,
+            budget,
+            keyframe=keyframe,
+            eligible=eligible,
+            relevance=match,
+            question=query,
+            source_long_side=source_long_side,
+            spatial=spatial,
+            config=config,
+            shares=shares,
+        )
     return allocate(
         t,
         novelty,

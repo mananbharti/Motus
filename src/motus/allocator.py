@@ -291,7 +291,8 @@ def _tiers(rank: F64, config: AllocatorConfig, source_long_side: int | None) -> 
     return out
 
 
-def _spatial_tiers(sp: F64, config: AllocatorConfig, source_long_side: int | None) -> list[int]:
+def spatial_tiers(sp: F64, config: AllocatorConfig, source_long_side: int | None) -> list[int]:
+    """Tiers for frames of detail ``sp``: see ``tier_by="spatial"`` above."""
     small, mid, large = config.tiers
     if source_long_side:
         small, mid, large = (min(x, source_long_side) for x in (small, mid, large))
@@ -384,7 +385,7 @@ def allocate(
         sp = spatial[idx][sel].astype(np.float64)
         if np.isfinite(sp).any():
             sp = np.where(np.isfinite(sp), sp, np.nanmedian(sp))
-            tiers = _spatial_tiers(sp, config, source_long_side)
+            tiers = spatial_tiers(sp, config, source_long_side)
     frames = [
         Frame(float(tt[p]), int(idx[p]), tier, float(nv[p]), s)
         for (p, s), tier in zip(picked, tiers, strict=True)

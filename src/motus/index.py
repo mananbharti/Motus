@@ -37,6 +37,7 @@ from motus.allocator import Allocation, AllocatorConfig, Frame
 from motus.audio import ChangePoint, dedupe
 from motus.frames import extract
 from motus.pipeline import Detail, analyse, choose
+from motus.shares import Shares
 from motus.transcript import Transcript, load_transcript, semantic_shifts
 
 INDEX_VERSION = 2  # 2: per-frame spatial detail in signals.npz
@@ -142,6 +143,7 @@ class VideoIndex:
         use_audio: bool = True,
         use_transcript: bool = True,
         config: AllocatorConfig = AllocatorConfig(),
+        shares: Shares | None = None,
         notes: list[str] | None = None,
     ) -> Allocation:
         """Choose ``budget`` frames. ``use_audio`` / ``use_transcript`` switch those signals off
@@ -167,6 +169,7 @@ class VideoIndex:
             t0=t0,
             t1=t1,
             config=config,
+            shares=shares,
             notes=notes,
         )
 

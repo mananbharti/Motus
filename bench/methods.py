@@ -32,7 +32,7 @@ import math
 import os
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -49,6 +49,7 @@ from motus.frames import fit
 from motus.index import VideoIndex, index_video, video_id
 from motus.packets import read_tier0
 from motus.probe import probe
+from motus.shares import Shares, count_for
 from motus.tokens import GridCost, fit_tokens
 
 DEFAULT_SIDE = 448  # MOTUS's middle tier
@@ -351,6 +352,8 @@ class Motus(Method):
         query: bool = True,
         config: AllocatorConfig = AllocatorConfig(),
         asr: str | None = None,
+        shares: Shares | None = None,
+        larger: float = 0.0,
     ) -> None:
         self.name = name
         folder = f"motus-{detail}" + (f"-asr-{Path(asr).name}" if asr else "")
@@ -359,6 +362,8 @@ class Motus(Method):
         self.audio, self.transcript, self.query = audio, transcript, query
         self.config = config
         self.asr = asr
+        self.shares = shares
+        self.larger = larger  # share of a token budget kept to enlarge the most detailed frames
         self._index: dict[Path, VideoIndex] = {}
 
     def prepare(self, q: Question) -> None:
@@ -392,25 +397,30 @@ class Motus(Method):
         start = time.perf_counter()
         use_text = self.transcript and (req.subtitles or self.asr is not None)
         query = None
-        if self.query and use_text:
+        if self.query and (use_text or self.shares is not None):
             query = q.question + "\n" + "\n".join(q.options)
         notes: list[str] = []
+        budget, config = req.budget, self.config
+        ladder = [min(t, max(ix.size)) for t in config.tiers]
+        cost = req.model.tier_cost(*ix.size) if req.model is not None else None
+        if self.shares is not None and req.token_cap is not None and cost is not None:
+            # as many small frames as the tokens buy, not N frames of the usual size
+            budget = count_for(req.token_cap, cost(ladder[0]), self.larger)
+            config = replace(config, tiers=(ladder[0], ladder[0], ladder[2]))
         alloc = ix.allocate(
-            req.budget,
+            budget,
             query=query,
             use_audio=self.audio,
             use_transcript=use_text,
-            config=self.config,
+            config=config,
+            shares=self.shares,
             notes=notes,
         )
         frames = alloc.frames
-        if req.token_cap is not None and req.model is not None:
-            long_side = max(ix.size)
-            ladder = [min(t, long_side) for t in self.config.tiers]
+        if req.token_cap is not None and cost is not None:
             rank = None
-            if self.config.tier_by == "spatial":
+            if self.config.tier_by == "spatial" or self.shares is not None:
                 rank = [float(ix.spatial[f.index]) for f in frames]
-            cost = req.model.tier_cost(*ix.size)
             frames = fit_tokens(frames, req.token_cap, cost, ladder, rank, fill=True)
         prep = float(ix.meta["timings_s"].get("index", 0.0))
         plan = tuple((f.t, f.tier) for f in frames)
@@ -429,6 +439,12 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
     within segments, not novelty peaks) and ``-spatial`` (tiers by intra-coding cost, not by
     novelty). Which one ships is decided on the dev split, never on test. ``motus-asr`` reads
     speech from the soundtrack instead of the subtitle file (see :class:`Motus`).
+
+    ``shares*`` are candidates for replacing the doc's allocator (:mod:`motus.shares`), on packet
+    statistics only. With matched tokens they send as many frames at the smallest tier as the
+    budget buys. ``-settle`` is even coverage at calm moments, ``-novelty`` adds a large novelty
+    share and nothing else, ``-nokey`` does without the preference for keyframes, ``-larger``
+    keeps 30% of the tokens to enlarge detailed frames.
     """
     flat = AllocatorConfig(tiers=(448, 448, 448))
     return {
@@ -455,6 +471,22 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
         "motus-v2": lambda: Motus("motus-v2", cache, config=V2),
         "motus-fast-v2": lambda: Motus("motus-fast-v2", cache, detail="fast", config=V2),
         "motus-asr": lambda: Motus("motus-asr", cache, asr=ASR_MODEL),
+        "shares": lambda: Motus("shares", cache, detail="fast", shares=Shares()),
+        "shares-settle": lambda: Motus(
+            "shares-settle", cache, detail="fast", shares=Shares(novelty=0, query=0, place=0)
+        ),
+        "shares-nokey": lambda: Motus(
+            "shares-nokey", cache, detail="fast", shares=Shares(key_margin=None)
+        ),
+        "shares-novelty": lambda: Motus(
+            "shares-novelty", cache, detail="fast", shares=Shares(novelty=0.6, query=0, place=0)
+        ),
+        "shares-larger": lambda: Motus(
+            "shares-larger", cache, detail="fast", shares=Shares(), larger=0.3
+        ),
+        "shares-asr": lambda: Motus(
+            "shares-asr", cache, detail="fast", shares=Shares(), asr=ASR_MODEL
+        ),
     }
 
 
