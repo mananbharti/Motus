@@ -1,0 +1,98 @@
+{
+ "args": {
+  "task": "videomme",
+  "split": "dev",
+  "backend": "qwen3vl-2b",
+  "methods": [
+   "uniform",
+   "uniform-224",
+   "uniform-320",
+   "videoctx",
+   "claude-real-video",
+   "shares",
+   "uniform-224+speech",
+   "uniform-320+speech",
+   "uniform+speech",
+   "shares+speech",
+   "motus-fast+speech"
+  ],
+  "budgets": [
+   8,
+   16
+  ],
+  "subtitles": "budgeted",
+  "match": "tokens",
+  "durations": [
+   "short",
+   "medium"
+  ],
+  "videos": null,
+  "plan_only": false,
+  "server_url": null,
+  "untimed": true,
+  "max_tokens": 16,
+  "name": "dev-2b-budgeted-tokens",
+  "out": null,
+  "data": "data",
+  "models": "models",
+  "cache": "bench/cache"
+ },
+ "questions": 120,
+ "videos": 40,
+ "split_questions": 120,
+ "missing_videos": [],
+ "motus_version": "0.1.0.dev0",
+ "git": {
+  "commit": "0395f12d9a8affe57d0af6ef485a07500707ddd8",
+  "dirty": true
+ },
+ "python": "3.12.16",
+ "pyav": "19.1.0",
+ "ffmpeg": {
+  "libavutil": "61.19.100",
+  "libavcodec": "63.24.100",
+  "libavformat": "63.16.100",
+  "libavdevice": "63.5.100",
+  "libavfilter": "12.8.100",
+  "libswscale": "10.5.100",
+  "libswresample": "7.6.100"
+ },
+ "ffmpeg_cli": "ffmpeg version 9.0.3 Copyright (c) 2000-2026 the FFmpeg developers",
+ "cpu": "Intel(R) Core(TM) i7-14650HX",
+ "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU, 620.70.06",
+ "token_cost": {
+  "name": "qwen3vl-2b",
+  "cell": 32,
+  "min_tokens": 8,
+  "max_tokens": 2116,
+  "extra": 2
+ },
+ "times": "left out: run untimed",
+ "prep_times": "left out: prepared in parallel",
+ "started": "2026-12-22T11:34:10+00:00",
+ "model_files": [
+  {
+   "repo": "Qwen/Qwen3-VL-2B-Instruct-GGUF",
+   "revision": "52d6c8ffea26cc873ac5ad116f8631268d7eb503",
+   "file": "Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+   "size": 1107409952,
+   "sha256": "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae"
+  },
+  {
+   "repo": "Qwen/Qwen3-VL-2B-Instruct-GGUF",
+   "revision": "52d6c8ffea26cc873ac5ad116f8631268d7eb503",
+   "file": "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf",
+   "size": 445053216,
+   "sha256": "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82"
+  }
+ ],
+ "server_devices": [
+  "CUDA0: NVIDIA GeForce RTX 4060 Laptop GPU (7857 MiB, 7756 MiB free)"
+ ],
+ "warm_up_s": [
+  1.863,
+  1.245,
+  1.115
+ ],
+ "finished": "2026-12-22T11:54:58+00:00"
+}
