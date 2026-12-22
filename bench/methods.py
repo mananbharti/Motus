@@ -559,15 +559,17 @@ class Motus(Method):
 
 DEFAULT_LOOKS = 32  # frames asked for when a scout looks at a video ahead of time
 SPEECH = "+speech"
+WOVEN = "+woven"
 
 
 class WithSpeech(Method):
     """Another method's frames, with part of the token cap spent on speech chosen for the
-    question. Only for ``--subtitles budgeted``, where ``bench.speech`` carries it out."""
+    question: listed after the frames, or ``woven`` in between them. Only for ``--subtitles
+    budgeted``, where ``bench.speech`` carries it out."""
 
-    def __init__(self, inner: Method, share: float = 0.4) -> None:
-        self.inner, self.share = inner, share
-        self.name = inner.name + SPEECH
+    def __init__(self, inner: Method, share: float = 0.4, woven: bool = False) -> None:
+        self.inner, self.share, self.woven = inner, share, woven
+        self.name = inner.name + (WOVEN if woven else SPEECH)
         self.cache = inner.cache
 
     def prepare(self, q: Question) -> None:
@@ -687,10 +689,14 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
         ),
     }
 
-    def spoken(make: Callable[[], Method]) -> Method:
-        return WithSpeech(make())
+    def spoken(make: Callable[[], Method], woven: bool) -> Method:
+        return WithSpeech(make(), woven=woven)
 
-    return plain | {name + SPEECH: partial(spoken, make) for name, make in plain.items()}
+    return plain | {
+        name + suffix: partial(spoken, make, suffix == WOVEN)
+        for name, make in plain.items()
+        for suffix in (SPEECH, WOVEN)
+    }
 
 
 def check_asr(chosen: list[Method], models: Path) -> None:

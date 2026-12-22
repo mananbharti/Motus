@@ -401,6 +401,16 @@ def test_budgeted_run(go: Callable[..., Path], tmp_path: Path) -> None:
     texts = [b["messages"][0]["content"][-1].get("text", "") for b in FakeVLM.seen]
     both_cues = "[0s] a texture on the left now watch the square"  # one window, with its time
     assert sum(both_cues in t for t in texts) == len(rows) / 2
+
+    calls = len(FakeVLM.seen)
+    out = go("--name", "woven", *budgeted[2:], "--methods", "uniform-224+woven", "--budgets", "3")
+    rows = [json.loads(line) for line in (out / "rows.jsonl").read_text().splitlines()]
+    assert len(rows) == 2 and all(r["speech_chars"] > 0 and r["frames"] for r in rows)
+    parts = [p.get("text", "") for p in FakeVLM.seen[-1]["messages"][0]["content"]]
+    at = [i for i, text in enumerate(parts) if "speech:" in text]
+    first = next(i for i, text in enumerate(parts) if text == "")  # an image
+    assert len(FakeVLM.seen) > calls and at and at[-1] > first and at[-1] < len(parts) - 1
+    assert prompt.SUBTITLE_HEADER not in "".join(parts)
     for wrong in (("--subtitles", "budgeted"), both):  # needs matched tokens; needs the budget
         with pytest.raises(SystemExit, match="budgeted"):
             go("--name", "wrong", *wrong)
@@ -674,6 +684,17 @@ def test_budgeted_speech_is_paid_for_from_the_same_tokens(
 
     plan, text = speech.with_excerpts(inner.inner, q, req, None, count, inner.share)
     assert text.endswith("No subtitles available") and plan.frames
+
+    woven = make[name + "+woven"]()
+    assert isinstance(woven, WithSpeech) and woven.woven and woven.name == name + "+woven"
+    plan, lines = speech.with_woven(woven.inner, q, req, tr, count, woven.share)
+    assert any("zebra" in words for _, words in lines) and plan.frames
+    spent = sum(count(prompt.said(*line)) for line in lines)
+    assert cap / 2 < speech.frame_tokens(q, req, plan) + spent <= cap
+    assert speech.with_woven(woven.inner, q, req, None, count, woven.share)[1] == []
+    plan, lines = speech.with_woven(woven.inner, q, req, tr, lambda text: 150, 1.0)
+    assert plan.frames and lines  # dear speech and nothing kept back for frames: still both
+    assert speech.frame_tokens(q, req, plan) + 150 * len(lines) <= cap
     with pytest.raises(RuntimeError, match="budgeted"):
         inner.plan(q, req)
 

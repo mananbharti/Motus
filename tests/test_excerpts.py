@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from motus.excerpts import _spread, estimate_tokens, excerpts
+from motus.excerpts import Excerpt, _spread, estimate_tokens, excerpts, weave
 from motus.transcript import Cue, Transcript
 
 FILLER = ["walk", "along", "river", "bank", "under", "grey", "sky", "today"]
@@ -83,3 +83,20 @@ def test_the_estimate_is_close_and_scripts_differ() -> None:
     line = "[35s] and then we walked along the river bank under a grey sky"
     assert 13 < estimate_tokens(line) < 20  # Qwen3-VL reads 17
     assert estimate_tokens("\uac00" * 13) == 10 and estimate_tokens("") == 0
+
+
+def test_speech_is_woven_in_between_the_frames() -> None:
+    words = ["one", "two", "three", "four", "five", "six"]
+    tr = Transcript(tuple(Cue(2.0 * i, 2.0 * i + 1.9, w) for i, w in enumerate(words)), "file", "")
+    whole = [Excerpt(0.0, 11.9, "", 1.0)]
+    assert weave(tr, whole, []) == [(0.0, "one two three four five six")]
+    # a frame ends a line; one that starts with the frame goes before it
+    assert weave(tr, whole, [4.0, 7.0]) == [
+        (0.0, "one two three"),
+        (6.0, "four"),
+        (8.0, "five six"),
+    ]
+    # what was left out ends a line too
+    some = [Excerpt(0.0, 3.9, "", 1.0), Excerpt(8.0, 11.9, "", 0.5)]
+    assert weave(tr, some, [20.0]) == [(0.0, "one two"), (8.0, "five six")]
+    assert weave(tr, [], [1.0]) == []

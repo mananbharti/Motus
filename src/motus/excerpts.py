@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable
+from bisect import bisect_left
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -113,3 +114,26 @@ def excerpts(
     buy(_spread(len(ws)), budget)
     buy(best, budget)
     return [shown(i) for i in sorted(taken)]
+
+
+def weave(
+    tr: Transcript, chosen: Sequence[Excerpt], times: Sequence[float]
+) -> list[tuple[float, str]]:
+    """The cues of the ``chosen`` excerpts as lines to print among frames shown at ``times``, as
+    ``(start, words)`` in order of time. What is said without a pause in the choice and without
+    a frame in between makes one line; a line that starts at a frame goes before it. So speech
+    stands next to the pictures it goes with, and a reader need not match time stamps."""
+    frames = sorted(times)
+    lines: list[tuple[float, str]] = []
+    before: tuple[int, int] | None = None  # the last cue taken, and the frames ahead of it
+    for i, c in enumerate(tr.cues):
+        if not c.text.strip() or not any(e.t0 <= c.t0 and c.t1 <= e.t1 for e in chosen):
+            continue
+        here = bisect_left(frames, c.t0)
+        words = " ".join(c.text.split())
+        if before == (i - 1, here):
+            lines[-1] = (lines[-1][0], f"{lines[-1][1]} {words}")
+        else:
+            lines.append((c.t0, words))
+        before = (i, here)
+    return lines

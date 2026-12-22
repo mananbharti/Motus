@@ -53,6 +53,7 @@ from bench import costs, prep, prompt, speech
 from bench.methods import (
     DEFAULT_SIDE,
     SPEECH,
+    WOVEN,
     ClaudeRealVideo,
     Method,
     Plan,
@@ -260,9 +261,15 @@ def _items(
             tr = _transcript(q, transcripts) if args.subtitles != "none" else None
             req = Request(budget, args.subtitles != "none", cap, each)
             subs: str | None = None
+            lines: list[tuple[float, str]] = []
             try:
                 if args.subtitles == "budgeted":
-                    if isinstance(method, WithSpeech):
+                    if isinstance(method, WithSpeech) and method.woven:
+                        plan, lines = speech.with_woven(
+                            method.inner, q, req, tr, count, method.share
+                        )
+                        row["speech_chars"] = sum(len(words) for _, words in lines)
+                    elif isinstance(method, WithSpeech):
                         plan, subs = speech.with_excerpts(
                             method.inner, q, req, tr, count, method.share
                         )
@@ -289,7 +296,7 @@ def _items(
                     subs = prompt.subtitle_text(tr, [t for t, _, _ in shots], args.subtitles)
                 if subs is not None:
                     row["speech_chars"] = len(subs) - len(prompt.SUBTITLE_HEADER)
-                content = prompt.build(q, [(t, jpeg) for t, jpeg, _ in shots], subs)
+                content = prompt.build(q, [(t, jpeg) for t, jpeg, _ in shots], subs, lines)
             yield Item(q, row, content, i == len(todo))
 
 
@@ -338,8 +345,8 @@ def run(args: argparse.Namespace) -> Path:
         )
     if args.subtitles == "budgeted" and args.match != "tokens":
         raise SystemExit("--subtitles budgeted shares out a token cap: it needs --match tokens")
-    if any(m.endswith(SPEECH) for m in args.methods) and args.subtitles != "budgeted":
-        raise SystemExit(f"methods ending in {SPEECH} need --subtitles budgeted")
+    if any(m.endswith((SPEECH, WOVEN)) for m in args.methods) and args.subtitles != "budgeted":
+        raise SystemExit(f"methods ending in {SPEECH} or {WOVEN} need --subtitles budgeted")
     registry = methods(args.cache)
     unknown = [m for m in args.methods if m not in registry]
     if unknown:

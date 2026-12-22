@@ -5,6 +5,7 @@ frames also gets more text, for free. Here both are paid for from the same cap. 
 gets the cues shown at its frames, as in "sampled", with as many frames as then still fit.
 ``<method>+speech`` picks its frames the same way but spends part of the cap on the windows of
 speech that match the question (``motus.excerpts``), so the two choices can be credited apart.
+``<method>+woven`` does the same and prints what is said between the frames, in order of time.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from dataclasses import replace
 from bench import prompt
 from bench.methods import DEFAULT_SIDE, Method, Plan, Request
 from bench.tasks import Question
-from motus.excerpts import excerpts
+from motus.excerpts import excerpts, weave
 from motus.frames import fit
 from motus.probe import probe
 from motus.transcript import Transcript
@@ -66,6 +67,38 @@ def with_cues(
     return chosen[0], chosen[1]
 
 
+def _query(q: Question) -> str:
+    return q.question + "\n" + "\n".join(q.options)
+
+
+def with_woven(
+    method: Method,
+    q: Question,
+    req: Request,
+    tr: Transcript | None,
+    count: Count,
+    share: float,
+) -> tuple[Plan, list[tuple[float, str]]]:
+    """As ``with_excerpts``, with the speech as lines to print between the frames. Frames cut it
+    into more lines, each with its time, so what it costs is known only once they are chosen."""
+    assert req.token_cap is not None
+    chosen = []
+    if tr is not None:
+        chosen = excerpts(tr, _query(q), int(share * req.token_cap), count=count)
+    spend = sum(count(prompt.said(e.t0, e.text)) for e in chosen)
+    while True:
+        plan = method.plan(q, _smaller(q, req, req.token_cap - spend))
+        if tr is None or not chosen:
+            return plan, []
+        lines = weave(tr, chosen, [t for t, _ in plan.frames])
+        cost = sum(count(prompt.said(*line)) for line in lines)
+        if frame_tokens(q, req, plan) + cost <= req.token_cap:
+            return plan, lines
+        if cost <= spend:  # not even one frame fits next to it
+            chosen.remove(min(chosen, key=lambda e: e.score))
+        spend = max(spend, cost)
+
+
 def with_excerpts(
     method: Method,
     q: Question,
@@ -79,8 +112,7 @@ def with_excerpts(
     lines: list[str] = []
     if tr is not None:
         budget = int(share * req.token_cap) - count(prompt.SUBTITLE_HEADER)
-        query = q.question + "\n" + "\n".join(q.options)
-        lines = [e.line() for e in excerpts(tr, query, budget, count=count)]
+        lines = [e.line() for e in excerpts(tr, _query(q), budget, count=count)]
     text = prompt.SUBTITLE_HEADER + ("\n".join(lines) or "No subtitles available")
     plan = method.plan(q, _smaller(q, req, req.token_cap - count(text)))
     return plan, text

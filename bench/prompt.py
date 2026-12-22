@@ -4,7 +4,8 @@ Frames go first, each after a ``<t seconds>`` caption (Qwen3-VL's own timestamp 
 subtitles when the condition has them, then the question. With subtitles, lmms-eval's "sampled"
 mode is used: the cues on screen at the frames sent, after the line "This video's subtitles are
 listed below: ". So the text a method gets depends on the frames it picked, as in lmms-eval. In
-the "budgeted" mode the same text is paid for from the token cap (``bench.speech``).
+the "budgeted" mode the same text is paid for from the token cap (``bench.speech``), and speech
+may also stand between the frames.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from __future__ import annotations
 import base64
 import math
 import re
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from bench.tasks import LETTERS, Question
@@ -52,12 +54,27 @@ def caption(t: float) -> str:
     return f"<{t:.1f} seconds>"
 
 
-def build(q: Question, frames: list[tuple[float, bytes]], subtitles: str | None) -> list[Any]:
-    """Message content: captioned frames, then subtitles, then the question."""
+def said(t: float, words: str) -> str:
+    """A line of speech among the frames."""
+    return f'{caption(t)} speech: "{words}"\n'
+
+
+def build(
+    q: Question,
+    frames: list[tuple[float, bytes]],
+    subtitles: str | None,
+    lines: Sequence[tuple[float, str]] = (),
+) -> list[Any]:
+    """Message content: captioned frames, with the ``lines`` of speech between them in order of
+    time, then subtitles, then the question."""
     parts: list[Any] = []
+    left = list(lines)
     for t, jpeg in frames:
+        while left and left[0][0] <= t:
+            parts.append(text_part(said(*left.pop(0))))
         parts.append(text_part(caption(t)))
         parts.append(image_part(jpeg))
+    parts += [text_part(said(*line)) for line in left]
     tail = question_text(q)
     if subtitles is not None:
         tail = subtitles + "\n" + tail
