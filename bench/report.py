@@ -318,6 +318,11 @@ def numbers(t: Rows) -> dict[str, str]:
         if all("calls" in r for r in cell.values()):
             out[f"new/{at}"] = f"{np.mean([r['new_tokens'] for r in cell.values()]):,.0f}"
             out[f"calls/{at}"] = f"{np.mean([r['calls'] for r in cell.values()]):.1f}"
+        kinds: dict[str, list[bool]] = defaultdict(list)
+        for r in cell.values():  # long, medium or short, or what is on the screen
+            kinds[str(r["meta"].get("duration") or r["meta"].get("kind"))].append(r["correct"])
+        if len(kinds) > 1:
+            out |= {f"acc/{at}/{k}": points(float(np.mean(v))) for k, v in kinds.items()}
         if task in ("screens", "talks"):
             for seconds in (None, *sorted({float(r["meta"]["seconds"]) for r in cell.values()})):
                 share = caught(cell, seconds)

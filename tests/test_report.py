@@ -94,6 +94,19 @@ def test_report_prints_answers_and_writes_numbers(
         report.main([str(tmp_path / "nothing")])
 
 
+def test_accuracy_by_kind_of_video() -> None:
+    kinds = [{"duration": k} for k in ("long", "short")]
+    given = [
+        row("videomme", "scout-320", 8, i, i in (0, 2, 3), meta=kinds[i % 2]) for i in range(8)
+    ]
+    got = report.numbers(report.table(given))
+    assert got["acc/videomme/scout-320/8"] == "37.5"
+    assert got["acc/videomme/scout-320/8/long"] == "50.0"  # 0 and 2 of 0, 2, 4, 6
+    assert got["acc/videomme/scout-320/8/short"] == "25.0"
+    one = report.numbers(report.table(rows()))
+    assert not [k for k in one if k.startswith("acc/screens/scout-320/8/")]
+
+
 def test_times_are_medians_over_videos(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     plans = []
     for v, prep in enumerate((1.0, 2.0, 60.0)):

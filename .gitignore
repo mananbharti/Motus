@@ -29,3 +29,5 @@ dist/
 
 # Benchmark caches (frames, per-video analyses)
 /bench/cache/
+
+# LaTeX
