@@ -26,6 +26,7 @@ from bench.methods import (
     Keyframes,
     Motus,
     Mpdecimate,
+    Plan,
     Request,
     Scene,
     Sized,
@@ -414,6 +415,22 @@ def test_budgeted_run(go: Callable[..., Path], tmp_path: Path) -> None:
     for wrong in (("--subtitles", "budgeted"), both):  # needs matched tokens; needs the budget
         with pytest.raises(SystemExit, match="budgeted"):
             go("--name", "wrong", *wrong)
+
+
+def test_frames_fetched_together_are_the_same(clip: Clip) -> None:
+    path = clip("h264_mp4")
+    plans = [
+        Plan(((0.4, 320), (1.0, 320), (2.52, 320)), 0.0, 0.0),
+        Plan(((1.0, 320), (1.0, 160), (3.0, 320)), 0.0, 0.0),
+    ]
+    together, apart = run.Frames(), run.Frames()
+    together.fetch(path, plans, at_once=2)
+    assert set(together.single) == {x for p in plans for x in p.frames}
+    for p in plans:
+        assert together.get(path, p)[0] == apart.get(path, p)[0]
+    assert not apart.single
+    together.get(clip("vp9_webm"), plans[0])
+    assert not together.single  # another video: nothing of the last one is kept
 
 
 def test_run_end_to_end(

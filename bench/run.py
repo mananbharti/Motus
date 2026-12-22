@@ -37,9 +37,9 @@ import subprocess
 import sys
 import time
 from collections import defaultdict
-from collections.abc import Iterator
-from contextlib import contextmanager
-from dataclasses import asdict, dataclass, replace
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager, suppress
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from queue import Queue
@@ -180,25 +180,43 @@ def _read_through(path: Path) -> None:
             pass
 
 
+Shot = tuple[float, bytes, tuple[int, int]]  # time, JPEG, size
+
+
 class Frames:
     """Frames extracted for the current video, shared by plans that ask for the same ones."""
 
     def __init__(self, quality: int = 90) -> None:
         self.quality = quality
         self.video: Path | None = None
-        self.memo: dict[
-            tuple[tuple[float, int], ...], tuple[list[tuple[float, bytes, tuple[int, int]]], float]
-        ] = {}
+        self.memo: dict[tuple[tuple[float, int], ...], tuple[list[Shot], float]] = {}
+        self.single: dict[tuple[float, int], Shot] = {}
 
-    def get(
-        self, path: Path, plan: Plan
-    ) -> tuple[list[tuple[float, bytes, tuple[int, int]]], float]:
+    def _shots(self, path: Path, asked: list[tuple[float, int]]) -> list[Shot]:
+        return [(f.t, f.encode("JPEG", self.quality), f.size) for f in extract(path, asked)]
+
+    def _turn_to(self, path: Path) -> None:
         if path != self.video:
-            self.video, self.memo = path, {}
+            self.video, self.memo, self.single = path, {}, {}
+
+    def fetch(self, path: Path, plans: Iterable[Plan], at_once: int = 256) -> None:
+        """Extract what all ``plans`` for a video ask for in one pass over it, where one plan
+        after another would decode much of it every time. The frames are the same, but nobody
+        can say how long each plan's took: only for runs that log no times."""
+        self._turn_to(path)
+        asked = sorted({x for p in plans for x in p.frames} - set(self.single))
+        for i in range(0, len(asked), at_once):  # at most so many uncompressed in memory
+            part = asked[i : i + at_once]
+            self.single |= zip(part, self._shots(path, part), strict=True)
+
+    def get(self, path: Path, plan: Plan) -> tuple[list[Shot], float]:
+        self._turn_to(path)
         if plan.frames not in self.memo:
             start = time.perf_counter()
-            got = extract(path, list(plan.frames))
-            shots = [(f.t, f.encode("JPEG", self.quality), f.size) for f in got]
+            if all(x in self.single for x in plan.frames):
+                shots = [self.single[x] for x in plan.frames]
+            else:
+                shots = self._shots(path, list(plan.frames))
             self.memo[plan.frames] = (shots, time.perf_counter() - start)
         return self.memo[plan.frames]
 
@@ -220,6 +238,44 @@ class Item:
     row: dict[str, Any]
     content: list[Any] | None  # None when the method failed (the row says how)
     last_of_video: bool
+
+
+@dataclass
+class Choice:
+    """The frames and the speech a method chose for one question."""
+
+    question: Question
+    row: dict[str, Any]
+    plan: Plan | None = None  # None when the method failed (the row says how)
+    subtitles: str | None = None
+    lines: list[Line] = field(default_factory=list)
+
+    def failed(self, e: Exception) -> None:
+        """A method failing on a video is a result, not a crash."""
+        log.error("%s failed on %s", self.row["method"], self.question.video, exc_info=e)
+        self.row |= {"error": f"{type(e).__name__}: {e}", "correct": False}
+
+
+def _choose(
+    c: Choice, method: Method, req: Request, how: str, tr: Transcript | None, count: speech.Count
+) -> Choice:
+    try:
+        if how != "budgeted":
+            c.plan = method.plan(c.question, req)
+        elif not isinstance(method, WithSpeech):
+            c.plan, c.subtitles = speech.with_cues(method, c.question, req, tr, count)
+        elif method.kind == SPEECH:
+            c.plan, c.subtitles = speech.with_excerpts(
+                method.inner, c.question, req, tr, count, method.share
+            )
+        else:
+            c.plan, c.lines = speech.with_woven(
+                method.inner, c.question, req, tr, count, method.share, method.kind
+            )
+            c.row["speech_chars"] = sum(len(x.words) for x in c.lines)
+    except Exception as e:
+        c.failed(e)
+    return c
 
 
 def _items(
@@ -246,60 +302,59 @@ def _items(
             continue
         _read_through(path)
         v = probe(path).video
-        cap = None
-        for i, (method, q, key) in enumerate(todo, 1):
-            budget = key[2]
+
+        def choose(method: Method, q: Question, key: tuple[Any, ...], video: Any = v) -> Choice:
+            budget, cap = key[2], None
             if args.match == "tokens" and each is not None:
-                cap = budget * each.tokens(*fit(v.width, v.height, DEFAULT_SIDE))
-            row: dict[str, Any] = dict(zip(KEY, key, strict=True))
-            row |= {
+                cap = budget * each.tokens(*fit(video.width, video.height, DEFAULT_SIDE))
+            row = {
+                **dict(zip(KEY, key, strict=True)),
                 "task": q.task,
                 "split": args.split,
                 "video": q.video,
                 "gold": q.answer,
                 "meta": q.meta,
+                "token_cap": cap,
             }
-            content = None
             tr = _transcript(q, transcripts) if args.subtitles != "none" else None
             req = Request(budget, args.subtitles != "none", cap, each)
-            subs: str | None = None
-            lines: list[Line] = []
-            try:
-                if args.subtitles == "budgeted":
-                    if isinstance(method, WithSpeech) and method.kind != SPEECH:
-                        plan, lines = speech.with_woven(
-                            method.inner, q, req, tr, count, method.share, method.kind
-                        )
-                        row["speech_chars"] = sum(len(x.words) for x in lines)
-                    elif isinstance(method, WithSpeech):
-                        plan, subs = speech.with_excerpts(
-                            method.inner, q, req, tr, count, method.share
-                        )
-                    else:
-                        plan, subs = speech.with_cues(method, q, req, tr, count)
+            return _choose(Choice(q, row), method, req, args.subtitles, tr, count)
+
+        choices: Iterable[Choice] = itertools.starmap(choose, todo)
+        if args.untimed:
+            choices = list(choices)
+            with suppress(Exception):  # it comes up again, and is logged, for each plan below
+                frames.fetch(path, [c.plan for c in choices if c.plan is not None])
+        for i, c in enumerate(choices, 1):
+            content = None
+            if c.plan is not None:
+                try:
+                    shots, extract_s = frames.get(path, c.plan)
+                except Exception as e:
+                    c.failed(e)
                 else:
-                    plan = method.plan(q, req)
-                shots, extract_s = frames.get(path, plan)
-            except Exception as e:  # a method failing on a video is a result, not a crash
-                log.exception("%s failed on %s", method.name, q.video)
-                row |= {"error": f"{type(e).__name__}: {e}", "correct": False}
-            else:
-                row |= {
-                    "frames": [[round(t, 3), side] for t, side in plan.frames],
-                    "sizes": [list(s) for _, _, s in shots],
-                    "visual_tokens": sum(model.tokens(*s) for _, _, s in shots) if model else None,
-                    "token_cap": cap,
-                    "prep_s": None if shared else round(plan.prep_s, 4),
-                    "select_s": round(plan.select_s, 4),
-                    "extract_s": round(extract_s, 4),
-                    "notes": list(plan.notes),
-                }
-                if args.subtitles in ("sampled", "full"):
-                    subs = prompt.subtitle_text(tr, [t for t, _, _ in shots], args.subtitles)
-                if subs is not None:
-                    row["speech_chars"] = len(subs) - len(prompt.SUBTITLE_HEADER)
-                content = prompt.build(q, [(t, jpeg) for t, jpeg, _ in shots], subs, lines)
-            yield Item(q, row, content, i == len(todo))
+                    tokens = sum(model.tokens(*size) for _, _, size in shots) if model else None
+                    c.row |= {
+                        "frames": [[round(t, 3), side] for t, side in c.plan.frames],
+                        "sizes": [list(size) for _, _, size in shots],
+                        "visual_tokens": tokens,
+                        "prep_s": None if shared else round(c.plan.prep_s, 4),
+                        "select_s": round(c.plan.select_s, 4),
+                        "extract_s": round(extract_s, 4),
+                        "notes": list(c.plan.notes),
+                    }
+                    if args.subtitles in ("sampled", "full"):
+                        c.subtitles = prompt.subtitle_text(
+                            _transcript(c.question, transcripts),
+                            [t for t, _, _ in shots],
+                            args.subtitles,
+                        )
+                    if c.subtitles is not None:
+                        c.row["speech_chars"] = len(c.subtitles) - len(prompt.SUBTITLE_HEADER)
+                    content = prompt.build(
+                        c.question, [(t, jpeg) for t, jpeg, _ in shots], c.subtitles, c.lines
+                    )
+            yield Item(c.question, c.row, content, i == len(todo))
 
 
 def _ahead(items: Iterator[Item], n: int) -> Iterator[Item]:
@@ -396,7 +451,7 @@ def run(args: argparse.Namespace) -> Path:
     with _backend(args, out, meta) as client, rows_path.open("a") as sink:
         count = client.count if client is not None else estimate_tokens
         items = _items(args, qs, chosen, done, model, shared, count)
-        for item in _ahead(items, 8) if args.untimed else items:
+        for item in _ahead(items, 64) if args.untimed else items:
             q, row, content = item.question, item.row, item.content
             if client is not None and content is not None:
                 if "warm_up_s" not in meta:
