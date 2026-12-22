@@ -17,6 +17,7 @@ from collections.abc import Sequence
 from typing import Any, Literal
 
 from bench.tasks import LETTERS, Question
+from motus.excerpts import Line
 from motus.transcript import Transcript
 
 SUBTITLE_HEADER = "This video's subtitles are listed below: \n"  # lmms-eval wording, space kept
@@ -54,27 +55,24 @@ def caption(t: float) -> str:
     return f"<{t:.1f} seconds>"
 
 
-def said(t: float, words: str) -> str:
+def said(line: Line) -> str:
     """A line of speech among the frames."""
-    return f'{caption(t)} speech: "{words}"\n'
+    return f'{caption(line.t)} speech: "{line.words}"\n'
 
 
 def build(
     q: Question,
     frames: list[tuple[float, bytes]],
     subtitles: str | None,
-    lines: Sequence[tuple[float, str]] = (),
+    lines: Sequence[Line] = (),
 ) -> list[Any]:
-    """Message content: captioned frames, with the ``lines`` of speech between them in order of
-    time, then subtitles, then the question."""
+    """Message content: captioned frames with the ``lines`` of speech between them, then
+    subtitles, then the question."""
     parts: list[Any] = []
-    left = list(lines)
-    for t, jpeg in frames:
-        while left and left[0][0] <= t:
-            parts.append(text_part(said(*left.pop(0))))
-        parts.append(text_part(caption(t)))
-        parts.append(image_part(jpeg))
-    parts += [text_part(said(*line)) for line in left]
+    for i in range(len(frames) + 1):
+        parts += [text_part(said(x)) for x in lines if x.after == i]
+        if i < len(frames):
+            parts += [text_part(caption(frames[i][0])), image_part(frames[i][1])]
     tail = question_text(q)
     if subtitles is not None:
         tail = subtitles + "\n" + tail

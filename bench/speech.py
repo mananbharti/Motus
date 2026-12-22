@@ -16,7 +16,7 @@ from dataclasses import replace
 from bench import prompt
 from bench.methods import DEFAULT_SIDE, Method, Plan, Request
 from bench.tasks import Question
-from motus.excerpts import excerpts, weave
+from motus.excerpts import Line, excerpts, weave
 from motus.frames import fit
 from motus.probe import probe
 from motus.transcript import Transcript
@@ -78,20 +78,20 @@ def with_woven(
     tr: Transcript | None,
     count: Count,
     share: float,
-) -> tuple[Plan, list[tuple[float, str]]]:
+) -> tuple[Plan, list[Line]]:
     """As ``with_excerpts``, with the speech as lines to print between the frames. Frames cut it
     into more lines, each with its time, so what it costs is known only once they are chosen."""
     assert req.token_cap is not None
     chosen = []
     if tr is not None:
         chosen = excerpts(tr, _query(q), int(share * req.token_cap), count=count)
-    spend = sum(count(prompt.said(e.t0, e.text)) for e in chosen)
+    spend = sum(count(prompt.said(Line(0, e.t0, e.text))) for e in chosen)
     while True:
         plan = method.plan(q, _smaller(q, req, req.token_cap - spend))
         if tr is None or not chosen:
             return plan, []
         lines = weave(tr, chosen, [t for t, _ in plan.frames])
-        cost = sum(count(prompt.said(*line)) for line in lines)
+        cost = sum(count(prompt.said(line)) for line in lines)
         if frame_tokens(q, req, plan) + cost <= req.token_cap:
             return plan, lines
         if cost <= spend:  # not even one frame fits next to it

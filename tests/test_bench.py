@@ -688,8 +688,8 @@ def test_budgeted_speech_is_paid_for_from_the_same_tokens(
     woven = make[name + "+woven"]()
     assert isinstance(woven, WithSpeech) and woven.woven and woven.name == name + "+woven"
     plan, lines = speech.with_woven(woven.inner, q, req, tr, count, woven.share)
-    assert any("zebra" in words for _, words in lines) and plan.frames
-    spent = sum(count(prompt.said(*line)) for line in lines)
+    assert any("zebra" in x.words for x in lines) and plan.frames
+    spent = sum(count(prompt.said(line)) for line in lines)
     assert cap / 2 < speech.frame_tokens(q, req, plan) + spent <= cap
     assert speech.with_woven(woven.inner, q, req, None, count, woven.share)[1] == []
     plan, lines = speech.with_woven(woven.inner, q, req, tr, lambda text: 150, 1.0)

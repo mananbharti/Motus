@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from motus.excerpts import Excerpt, _spread, estimate_tokens, excerpts, weave
-from motus.transcript import Cue, Transcript
+from motus.excerpts import Excerpt, Line, _spread, estimate_tokens, excerpts, weave
+from motus.transcript import Cue, Transcript, by_sentence
 
 FILLER = ["walk", "along", "river", "bank", "under", "grey", "sky", "today"]
 
@@ -89,14 +89,26 @@ def test_speech_is_woven_in_between_the_frames() -> None:
     words = ["one", "two", "three", "four", "five", "six"]
     tr = Transcript(tuple(Cue(2.0 * i, 2.0 * i + 1.9, w) for i, w in enumerate(words)), "file", "")
     whole = [Excerpt(0.0, 11.9, "", 1.0)]
-    assert weave(tr, whole, []) == [(0.0, "one two three four five six")]
-    # a frame ends a line; one that starts with the frame goes before it
-    assert weave(tr, whole, [4.0, 7.0]) == [
-        (0.0, "one two three"),
-        (6.0, "four"),
-        (8.0, "five six"),
-    ]
+    assert weave(tr, whole, []) == [Line(0, 0.0, "one two three four five six")]
+    # a frame ends a line, and one taken just as something is said still comes before it
+    cut = [Line(0, 0.0, "one two"), Line(1, 4.0, "three four"), Line(2, 8.0, "five six")]
+    assert weave(tr, whole, [4.5, 7.5]) == cut
     # what was left out ends a line too
     some = [Excerpt(0.0, 3.9, "", 1.0), Excerpt(8.0, 11.9, "", 0.5)]
-    assert weave(tr, some, [20.0]) == [(0.0, "one two"), (8.0, "five six")]
+    assert weave(tr, some, [20.0]) == [Line(0, 0.0, "one two"), Line(0, 8.0, "five six")]
     assert weave(tr, [], [1.0]) == []
+
+
+def test_a_cue_of_several_sentences_is_cut_between_them() -> None:
+    long = Cue(10.0, 20.0, "That is all. Now the old library. Yes.")
+    tr = Transcript((Cue(0.0, 2.0, "Hello."), long), "asr", "")
+    got = weave(tr, [Excerpt(0.0, 20.0, "", 1.0)], [9.0, 13.5, 18.0])
+    assert [(x.after, x.words) for x in got] == [
+        (0, "Hello."),
+        (1, "That is all."),
+        (2, "Now the old library."),
+        (3, "Yes."),
+    ]
+    assert [x.t for x in got] == pytest.approx([0.0, 10.0, 13.33, 18.89], abs=0.01)
+    assert by_sentence(tr).cues[0] == tr.cues[0] and by_sentence(tr).cues[-1].t1 == 20.0
+    assert by_sentence(by_sentence(tr)) == by_sentence(tr)

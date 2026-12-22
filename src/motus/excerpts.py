@@ -16,12 +16,13 @@ import math
 import re
 from bisect import bisect_left
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
-from motus.transcript import Transcript, Window, bm25, tokens, windows
+from motus.transcript import Transcript, Window, bm25, by_sentence, tokens, windows
 
+LAG = 1.0  # a frame this soon after someone starts to speak shows what was there before, seconds
 _SOUND_TAG = re.compile(r"\[[^\]]*\]|[\u266a\u266b]")  # "[music]", notes: not speech
 
 
@@ -116,24 +117,34 @@ def excerpts(
     return [shown(i) for i in sorted(taken)]
 
 
-def weave(
-    tr: Transcript, chosen: Sequence[Excerpt], times: Sequence[float]
-) -> list[tuple[float, str]]:
-    """The cues of the ``chosen`` excerpts as lines to print among frames shown at ``times``, as
-    ``(start, words)`` in order of time. What is said without a pause in the choice and without
-    a frame in between makes one line; a line that starts at a frame goes before it. So speech
-    stands next to the pictures it goes with, and a reader need not match time stamps."""
+@dataclass(frozen=True)
+class Line:
+    """What is said between two frames."""
+
+    after: int  # how many of the frames come before it
+    t: float  # when it starts
+    words: str
+
+
+def weave(tr: Transcript, chosen: Sequence[Excerpt], times: Sequence[float]) -> list[Line]:
+    """The cues of the ``chosen`` excerpts as lines to print among frames shown at ``times``.
+
+    What is said without a pause in the choice and without a frame in between makes one line. A
+    line stands before the first frame taken a moment (``LAG``) after it starts, so speech is
+    next to the pictures it goes with and a reader need not match time stamps. Cues of several
+    sentences are cut between them: what is on the screen often changes there."""
     frames = sorted(times)
-    lines: list[tuple[float, str]] = []
-    before: tuple[int, int] | None = None  # the last cue taken, and the frames ahead of it
-    for i, c in enumerate(tr.cues):
-        if not c.text.strip() or not any(e.t0 <= c.t0 and c.t1 <= e.t1 for e in chosen):
+    lines: list[Line] = []
+    last = -2  # the cue that ended the last line
+    for i, c in enumerate(by_sentence(tr).cues):
+        middle = (c.t0 + c.t1) / 2
+        if not c.text.strip() or not any(e.t0 <= middle <= e.t1 for e in chosen):
             continue
-        here = bisect_left(frames, c.t0)
+        after = bisect_left(frames, c.t0 + min(LAG, (c.t1 - c.t0) / 2))
         words = " ".join(c.text.split())
-        if before == (i - 1, here):
-            lines[-1] = (lines[-1][0], f"{lines[-1][1]} {words}")
+        if last == i - 1 and lines[-1].after == after:
+            lines[-1] = replace(lines[-1], words=f"{lines[-1].words} {words}")
         else:
-            lines.append((c.t0, words))
-        before = (i, here)
+            lines.append(Line(after, c.t0, words))
+        last = i
     return lines

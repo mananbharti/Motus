@@ -23,7 +23,7 @@ import itertools
 import math
 import re
 from collections import Counter
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +41,7 @@ TEXT_CODECS = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"}
 _TS = r"(?:\d+:)?\d{1,2}:\d{2}[,.]\d{1,3}"
 _CUE_TIMES = re.compile(rf"^\s*({_TS})\s*-->\s*({_TS})")
 _TAG = re.compile(r"<[^>]*>|\{\\[^}]*\}")
+_SENTENCE_END = re.compile(r"(?<=[.!?\u3002\uff01\uff1f])\s+(?=\S)")
 _WORD = re.compile(r"[^\W_]+(?:['\u2019][^\W_]+)?")
 _STOPWORDS = """a about above after again against all also am an and any are as at be because been
     before being below between both but by can could did do does doing down during each few for
@@ -91,6 +92,22 @@ class Transcript:
         return cls(
             cues, str(d["source"]), str(d["origin"]), None if lang is None else str(lang), notes
         )
+
+
+def by_sentence(tr: Transcript) -> Transcript:
+    """The same words, with a cue for every sentence where a cue holds several, each timed by its
+    share of the letters. Speech recognition joins sentences into cues of ten seconds and more,
+    and what is on the screen often changes between two of them."""
+    out: list[Cue] = []
+    for c in tr.cues:
+        parts = _SENTENCE_END.split(c.text)
+        each = (c.t1 - c.t0) / max(1, sum(len(p) for p in parts))
+        t = c.t0
+        for p in parts[:-1]:
+            out.append(Cue(t, t + each * len(p), p))
+            t = out[-1].t1
+        out.append(Cue(t, c.t1, parts[-1]) if len(parts) > 1 else c)
+    return replace(tr, cues=tuple(out))
 
 
 def _seconds(ts: str) -> float:

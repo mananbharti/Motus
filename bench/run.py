@@ -66,7 +66,7 @@ from bench.methods import (
 from bench.tasks import TASKS, Question, load
 from bench.vlm import BACKENDS, Client, Server, model_files
 from motus import __version__
-from motus.excerpts import estimate_tokens
+from motus.excerpts import Line, estimate_tokens
 from motus.frames import extract, fit
 from motus.probe import probe
 from motus.tokens import GridCost
@@ -261,14 +261,14 @@ def _items(
             tr = _transcript(q, transcripts) if args.subtitles != "none" else None
             req = Request(budget, args.subtitles != "none", cap, each)
             subs: str | None = None
-            lines: list[tuple[float, str]] = []
+            lines: list[Line] = []
             try:
                 if args.subtitles == "budgeted":
                     if isinstance(method, WithSpeech) and method.woven:
                         plan, lines = speech.with_woven(
                             method.inner, q, req, tr, count, method.share
                         )
-                        row["speech_chars"] = sum(len(words) for _, words in lines)
+                        row["speech_chars"] = sum(len(x.words) for x in lines)
                     elif isinstance(method, WithSpeech):
                         plan, subs = speech.with_excerpts(
                             method.inner, q, req, tr, count, method.share
