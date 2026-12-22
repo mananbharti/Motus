@@ -46,6 +46,7 @@ NAMES = {
     "uniform": "Even sampling, 448 px",
     "motus": "First allocator, with motion vectors",
     "motus-fast": "First allocator, packets only",
+    "blind": "No frames, the question alone",
 }
 TASKS = {
     "screens": "Screens (synthetic)",

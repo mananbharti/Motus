@@ -127,6 +127,10 @@ choice can only favour the others. The six tests are corrected together, as befo
 **Speech on Video-MME** (secondary) likewise: `scout-320+context` against `uniform-320` with
 `+context` and with `+speech`, and each without speech in the prompt.
 
+**A floor** (descriptive, added at 20:05, still without a look at any result): `blind`, the same
+prompt without frames, on Video-MME, EgoSchema and screens. It says how much of each score the
+question alone explains, and so how much any choice of frames could matter.
+
 **Speed.** Reading the sound took most of the time on long videos and was made faster after the
 freeze. Its result is the same: the change points and pauses of all 72 development videos with
 sound, 18.9 hours, did not change.

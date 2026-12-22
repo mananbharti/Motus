@@ -417,6 +417,14 @@ def test_budgeted_run(go: Callable[..., Path], tmp_path: Path) -> None:
             go("--name", "wrong", *wrong)
 
 
+def test_the_question_alone_is_a_floor(go: Callable[..., Path]) -> None:
+    out = go("--name", "floor", "--methods", "blind", "--budgets", "8", "--untimed")
+    rows = [json.loads(line) for line in (out / "rows.jsonl").read_text().splitlines()]
+    assert len(rows) == 2 and all(r["frames"] == [] and r["pred"] for r in rows)
+    (part,) = FakeVLM.seen[-1]["messages"][0]["content"]
+    assert part["text"].startswith("Question: ")
+
+
 def test_frames_fetched_together_are_the_same(clip: Clip) -> None:
     path = clip("h264_mp4")
     plans = [

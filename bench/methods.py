@@ -211,6 +211,15 @@ class Oracle(Uniform):
         return replace(plan, frames=tuple(sorted([(middle, self.side), *rest])))
 
 
+class Blind(Method):
+    """No frames at all: what the model makes of the question alone. A floor, not a method."""
+
+    name = "blind"
+
+    def plan(self, q: Question, req: Request) -> Plan:
+        return Plan((), 0.0, 0.0)
+
+
 class Fps(Method):
     name = "fps1"
 
@@ -630,6 +639,7 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
         return Sized(make(), side)
 
     published: dict[str, Callable[[], Method]] = {
+        "blind": Blind,
         "fps1": Fps,
         "keyframe": lambda: Keyframes(cache),
         "scene": lambda: Scene(cache),
