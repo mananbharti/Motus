@@ -52,6 +52,12 @@ def test_timestamp_gaps_become_silence(tmp_path: Path) -> None:
     assert a is not None
     assert [(c.kind, round(c.t, 1)) for c in a.change_points] == [("pause_end", 4.0)]
     assert a.duration_s == pytest.approx(7.0, abs=0.05)
+    # two gaps within a second, less than the pieces the sound is handed over in
+    two = synth.encode_audio(tmp_path / "two.mka", tone, sample_rate=48000, gaps={3.0: 1, 3.4: 1})
+    b = read_audio(two)
+    assert b is not None and b.duration_s == pytest.approx(8.0, abs=0.05)
+    sounding = [(round(s, 1), round(e, 1)) for s, e in b.activity_intervals()]
+    assert sounding == [(0.0, 3.0), (4.0, 4.4), (5.4, 8.0)]
 
 
 def test_steady_sound_and_silence_have_no_change_points(tmp_path: Path) -> None:

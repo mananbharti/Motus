@@ -110,7 +110,7 @@ def analyse(
     listen = asr if transcript is None and speech.wanted(asr) else None
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        sound = pool.submit(read_audio, p, config=audio_config) if audio else None
+        sound = pool.submit(read_audio, p, config=audio_config, workers=workers) if audio else None
         heard = pool.submit(speech.attempt, p, listen) if listen is not None else None
 
         motion = None

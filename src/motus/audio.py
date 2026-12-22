@@ -1,7 +1,8 @@
 """Audio signals for allocation: sound activity, spectral flux and acoustic change points.
 
 The first audio stream is decoded once with PyAV, resampled to 16 kHz mono and reduced to 10 ms
-features in blocks, so memory stays flat on long files. No model is needed (master doc 5.4 lists
+features in blocks, several at a time, so memory stays flat on long files. No model is needed
+(master doc 5.4 lists
 silero-VAD or ``silencedetect`` plus spectral-flux peaks; this is the energy-based option):
 
 - activity: log energy against the file's own floor and peak, with hysteresis. It detects
@@ -23,7 +24,9 @@ from __future__ import annotations
 
 import math
 import time
+from collections import deque
 from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -45,6 +48,7 @@ N_MELS = 40
 COARSE = 10  # hops per coarse step (0.1 s), the resolution of change detection
 CENTER = WIN / 2 / SR  # a hop's time is the centre of its window
 SILENT_DB = -90.0
+STRAY_S = 0.02  # a frame this far from where the last one ended starts a new piece
 KINDS = ("pause_end", "acoustic_change", "sound_event")
 
 
@@ -133,49 +137,65 @@ def _mel_bands() -> list[tuple[int, int, F32]]:
 
 
 class _Features:
-    """Streaming 10 ms features. Results do not depend on how samples are chunked."""
+    """Streaming 10 ms features, computed in blocks on ``workers`` threads. Results depend on
+    neither the pieces the samples come in nor the number of threads."""
 
-    def __init__(self, block: int = 1000) -> None:
+    def __init__(self, block: int = 1000, workers: int = 4) -> None:
         if block % COARSE:
             raise ValueError("block must be a multiple of COARSE")
         self.block = block
-        self.buf = np.zeros(0, dtype=np.float32)
         self.window = (0.5 - 0.5 * np.cos(2 * np.pi * np.arange(WIN) / WIN)).astype(np.float32)
         self.bands = _mel_bands()
-        self.prev: F32 | None = None
-        self.energy: list[F32] = []
-        self.flux: list[F32] = []
-        self.mel: list[F32] = []  # coarse log-mel, one row per 0.1 s
         self.total = 0
+        self.lead = 0  # 1 once a block is out: the next one starts a hop early, for its flux
+        self.held: list[F32] = []  # samples that do not fill a block yet
+        self.done: list[tuple[F32, F32, F32]] = []
+        self.busy: deque[Future[tuple[F32, F32, F32]]] = deque()
+        self.workers = max(1, workers)
+        self.pool = ThreadPoolExecutor(self.workers)
 
     def push(self, x: F32) -> None:
-        self.buf = np.concatenate([self.buf, x])
+        self.held.append(x)
         self.total += x.size
-        need = (self.block - 1) * HOP + WIN
-        while self.buf.size >= need:
-            self._process(self.buf[:need], self.block)
-            self.buf = self.buf[self.block * HOP :]
+        if sum(h.size for h in self.held) < self._need():
+            return
+        buf = np.concatenate(self.held)
+        while buf.size >= (need := self._need()):
+            self._start(buf[:need], self.block)
+            buf = buf[need - WIN :]  # the last hop of this block leads the next one
+        self.held = [buf]
+
+    def _need(self) -> int:
+        return (self.lead + self.block - 1) * HOP + WIN
+
+    def _start(self, x: F32, n: int) -> None:
+        if len(self.busy) >= 2 * self.workers:  # memory stays flat when decoding is faster
+            self.done.append(self.busy.popleft().result())
+        self.busy.append(self.pool.submit(self._block, x, n, self.lead))
+        self.lead = 1
 
     def finish(self) -> None:
         # Only whole windows: zero-padding the last one would cut the sound off mid-window and
         # show up as a burst of spectral flux at the end of every file.
-        n = (self.buf.size - WIN) // HOP + 1 if self.buf.size >= WIN else 0
-        if n:
-            self._process(self.buf[: (n - 1) * HOP + WIN], n)
-        self.buf = np.zeros(0, dtype=np.float32)
+        buf = np.concatenate(self.held) if self.held else np.zeros(0, dtype=np.float32)
+        n = (buf.size - WIN) // HOP + 1 - self.lead if buf.size >= WIN else 0
+        if n > 0:
+            self._start(buf[: (self.lead + n - 1) * HOP + WIN], n)
+        self.held = []
+        self.done += [f.result() for f in self.busy]
+        self.busy.clear()
+        self.pool.shutdown()
 
-    def _process(self, x: F32, n: int) -> None:
-        frames = np.lib.stride_tricks.sliding_window_view(x, WIN)[::HOP][:n]
-        self.energy.append(
-            (10.0 * np.log10(np.mean(np.square(frames), axis=1) + 1e-12)).astype(np.float32)
-        )
+    def _block(self, x: F32, n: int, lead: int) -> tuple[F32, F32, F32]:
+        """Energy and flux of ``n`` hops and their coarse log-mel, one row per 0.1 s. ``x``
+        starts ``lead`` hops before them."""
+        frames = np.lib.stride_tricks.sliding_window_view(x, WIN)[::HOP][: lead + n]
+        energy = 10.0 * np.log10(np.mean(np.square(frames[lead:]), axis=1) + 1e-12)
         mag = np.abs(np.fft.rfft(frames * self.window, n=NFFT, axis=1)).astype(np.float32)
         logmag = np.log1p(10.0 * mag)
-        prev = logmag[:1] if self.prev is None else self.prev
-        rise = np.diff(np.concatenate([prev, logmag]), axis=0)
-        self.flux.append(np.mean(np.maximum(rise, 0.0), axis=1, dtype=np.float32))
-        self.prev = logmag[-1:]
-        power = np.square(mag)
+        rise = np.diff(logmag if lead else np.concatenate([logmag[:1], logmag]), axis=0)
+        flux = np.mean(np.maximum(rise, 0.0), axis=1, dtype=np.float32)
+        power = np.square(mag[lead:])
         mel = np.empty((n, N_MELS), dtype=np.float32)
         for j, (a, b, w) in enumerate(self.bands):  # no BLAS: see motion._wsum
             mel[:, j] = np.multiply(power[:, a:b], w).sum(axis=1)
@@ -186,15 +206,18 @@ class _Features:
             counts = np.full(groups, COARSE, dtype=np.float32)
             counts[-1] = COARSE - pad
             logmel = np.concatenate([logmel, np.zeros((pad, N_MELS), dtype=np.float32)])
-            self.mel.append(logmel.reshape(groups, COARSE, N_MELS).sum(axis=1) / counts[:, None])
+            coarse = logmel.reshape(groups, COARSE, N_MELS).sum(axis=1) / counts[:, None]
         else:
-            self.mel.append(logmel.reshape(groups, COARSE, N_MELS).mean(axis=1, dtype=np.float32))
+            coarse = logmel.reshape(groups, COARSE, N_MELS).mean(axis=1, dtype=np.float32)
+        return energy.astype(np.float32), flux, coarse
 
     def arrays(self) -> tuple[F32, F32, F32]:
-        def cat(parts: list[F32], shape: tuple[int, ...]) -> F32:
-            return np.concatenate(parts) if parts else np.zeros(shape, dtype=np.float32)
-
-        return cat(self.energy, (0,)), cat(self.flux, (0,)), cat(self.mel, (0, N_MELS))
+        """After ``finish``: energy, flux and coarse log-mel of everything pushed."""
+        if not self.done:
+            none = np.zeros(0, dtype=np.float32)
+            return none, none, np.zeros((0, N_MELS), dtype=np.float32)
+        energy, flux, mel = (np.concatenate(p) for p in zip(*self.done, strict=True))
+        return energy, flux, mel
 
 
 def _runs(mask: BOOL) -> tuple[list[int], list[int], list[bool]]:
@@ -353,14 +376,23 @@ def _decoded(
     origin: float,
     max_seconds: float | None,
 ) -> Iterator[tuple[float, F32]]:
-    """(start time, samples) of 16 kHz mono float32 audio, gaps filled with silence."""
-    rs = av.AudioResampler(format="flt", layout="mono", rate=SR)
+    """(start time, samples) of 16 kHz mono float32 audio, gaps filled with silence.
+
+    It comes in pieces of a second, because handing over every few milliseconds on their own
+    took longer than decoding them. A piece has one time, so none may reach across a gap."""
+
+    def resampler() -> av.AudioResampler:
+        rs: av.AudioResampler = av.AudioResampler("flt", "mono", SR, frame_size=SR)
+        return rs
+
+    rs = resampler()
     start: float | None = None
     written = 0
+    due: float | None = None  # when the next frame should start
 
     def place(frame: av.AudioFrame) -> Iterator[tuple[float, F32]]:
         nonlocal start, written
-        x = frame.to_ndarray().reshape(-1).astype(np.float32, copy=False)
+        x = np.frombuffer(frame.planes[0], dtype=np.float32, count=frame.samples)
         if frame.time is None:
             t = (start if start is not None else 0.0) + written / SR
         else:
@@ -378,6 +410,12 @@ def _decoded(
             written += x.size
 
     for frame in container.decode(stream):
+        if frame.time is not None:
+            if due is not None and abs(frame.time - due) > STRAY_S:
+                for out in rs.resample(None):
+                    yield from place(out)
+                rs, due = resampler(), None
+            due = (frame.time if due is None else due) + frame.samples / frame.sample_rate
         for out in rs.resample(frame):
             yield from place(out)
         if max_seconds is not None and written >= max_seconds * SR:
@@ -391,6 +429,7 @@ def read_audio(
     *,
     max_seconds: float | None = None,
     config: AudioConfig = AudioConfig(),
+    workers: int = 4,
 ) -> AudioSignals | None:
     """Audio signals for the first audio stream of ``path``; ``None`` when it has none.
 
@@ -400,7 +439,7 @@ def read_audio(
         raise errors.input_not_found(str(p))
     start = time.perf_counter()
     notes: list[str] = []
-    feats = _Features()
+    feats = _Features(workers=workers)
     t0: float | None = None
     try:
         container = av.open(str(p))
