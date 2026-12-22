@@ -1,12 +1,13 @@
 """Tables from run logs: accuracy with 95% CIs, paired tests, tokens and latency.
 
-    python -m bench.score bench/results/<run> [--baseline uniform]
+    python -m bench.score bench/results/<run> [--baseline uniform] [--by duration,task_type]
 
 Confidence intervals resample videos, not questions (a video's questions are correlated):
 10,000 cluster-bootstrap draws, seed 0. Each method is compared with the baseline on the same
 questions: the accuracy difference with a paired cluster-bootstrap CI, and McNemar's exact
 two-sided test on the discordant pairs. Failed rows (a method erroring on a video) count as
-wrong and are listed. Writes summary.md and summary.json next to the logs.
+wrong and are listed. Writes summary.md and summary.json next to the logs. ``--by`` also prints
+accuracy within each value of a question's metadata (video length, question type, domain).
 """
 
 from __future__ import annotations
@@ -172,10 +173,42 @@ def markdown(summary: list[dict[str, Any]]) -> str:
     return "\n".join(lines).strip() + "\n"
 
 
+def breakdown(rows: list[dict[str, Any]], field: str) -> str:
+    """Accuracy per method and budget within each value of the metadata ``field``."""
+    cells: dict[tuple[Any, ...], dict[str, list[bool]]] = defaultdict(lambda: defaultdict(list))
+    sizes: dict[str, set[str]] = defaultdict(set)
+    for r in rows:
+        if "correct" not in r:
+            continue
+        value = str(r["meta"].get(field, "-"))
+        cell = (r["task"], r["split"], r["subtitles"], r["match"], r["budget"], r["method"])
+        cells[cell][value].append(bool(r["correct"]))
+        sizes[value].add(r["qid"])
+    values = sorted(sizes, key=lambda v: (-len(sizes[v]), v))
+    lines: list[str] = []
+    seen = None
+    for key in sorted(cells):
+        task, split, subs, match, budget, method = key
+        if key[:4] != seen:
+            seen = key[:4]
+            lines += [
+                "",
+                f"### {task} {split}, subtitles: {subs}, matched {match}: accuracy % by {field}",
+                "",
+                "| N | method | " + " | ".join(f"{v} ({len(sizes[v])})" for v in values) + " |",
+                "|---:|---|" + "---:|" * len(values),
+            ]
+        got = cells[key]
+        shown = (f"{100 * float(np.mean(got[v])):.0f}" if v in got else "-" for v in values)
+        lines.append(f"| {budget} | {method} | " + " | ".join(shown) + " |")
+    return "\n".join(lines).strip() + "\n"
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="python -m bench.score")
     p.add_argument("runs", type=Path, nargs="+", help="run folders (or .jsonl files)")
     p.add_argument("--baseline", default="uniform")
+    p.add_argument("--by", type=lambda s: s.split(","), default=[], metavar="FIELD[,FIELD]")
     a = p.parse_args(argv)
     files = []
     for r in a.runs:
@@ -187,12 +220,15 @@ def main(argv: list[str] | None = None) -> None:
             files.append(r / "plans.jsonl")
     if not files:
         raise SystemExit("no .jsonl logs found")
-    summary = summarize(read(files), a.baseline)
+    rows = read(files)
+    summary = summarize(rows, a.baseline)
     md = markdown(summary)
     if len(a.runs) == 1 and a.runs[0].is_dir():
         (a.runs[0] / "summary.md").write_text(md)
         (a.runs[0] / "summary.json").write_text(json.dumps(summary, indent=1) + "\n")
     print(md)
+    for field in a.by:
+        print(breakdown(rows, field))
 
 
 if __name__ == "__main__":

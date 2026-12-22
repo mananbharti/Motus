@@ -274,7 +274,11 @@ SRT = """1
 
 
 def test_run_end_to_end(
-    clip: Clip, tmp_path: Path, fake_vlm: str, monkeypatch: pytest.MonkeyPatch
+    clip: Clip,
+    tmp_path: Path,
+    fake_vlm: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     pd = pytest.importorskip("pandas")
     data = tmp_path / "data"
@@ -374,7 +378,9 @@ def test_run_end_to_end(
     with pytest.raises(ValueError, match="only Video-MME has them"):
         load("egoschema", "dev", data, ["short"])
 
-    score.main([str(out)])
+    score.main([str(out), "--by", "task_type"])
+    table = [line for line in capsys.readouterr().out.splitlines() if "| uniform |" in line]
+    assert table[-3] == "| 2 | uniform | 100 | 0 |"  # "A" for two frames: right on counting only
     summary = json.loads((out / "summary.json").read_text())
     cells = {(e["method"], e["budget"]): e for e in summary}
     assert cells[("uniform", 2)]["accuracy"] == 0.5  # "A" for two frames: right once
