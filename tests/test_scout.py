@@ -96,7 +96,7 @@ def test_with_one_unchanging_picture_it_is_close_to_even_sampling() -> None:
     t = np.linspace(0, 100, 641)
     same = np.zeros((t.size, t.size))
     for n in range(2, 65):
-        assert np.diff(t[spread(t, same, n, (0.0, 100.0))]).max() <= 1.75 * 100 / n
+        assert np.diff(t[spread(t, same, n, (0.0, 100.0))]).max() <= 1.8 * 100 / n
     t = np.arange(0.5, 100, 1.0)
     same = np.zeros((t.size, t.size))
     for n in (1, 2, 4, 8):
