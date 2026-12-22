@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "motus-mcp"
 version = "0.1.0.dev0"
-description = "Codec-domain video input allocator for AI agents: picks frames and resolution from bitstream and audio signals, on CPU, before any model sees a pixel."
+description = "Video input for AI agents: finds the moments worth seeing from the compressed file, its sound and a few thumbnails, on the CPU, before any model sees the video."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -16,7 +16,6 @@ classifiers = [
     "Intended Audience :: Developers",
     "Intended Audience :: Science/Research",
     "Operating System :: POSIX :: Linux",
-    "Operating System :: MacOS",
     "Programming Language :: Python :: 3",
     "Topic :: Multimedia :: Video",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",

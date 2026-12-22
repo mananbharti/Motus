@@ -1,98 +1,42 @@
 # MOTUS
 
-**Codec-domain video input allocator for AI agents.** MOTUS reads a video's compressed
-bitstream (packet sizes, frame types, motion vectors) and its audio track, and decides which
-frames a vision-language model should see, and at what resolution, before any model sees a
-pixel. It runs on CPU, works with any VLM, and will be exposed to agents as an MCP server.
+**Video input for AI agents, for few tokens.** MOTUS picks the moments of a video that a
+vision-language model should see, before any model sees it. It runs on the CPU, works with any
+model that takes images, and comes as an MCP server and a command-line tool.
+
+Most tools either sample evenly, and miss what is only up for a moment, or decode the whole
+video to compare its frames, which takes minutes on a long one. MOTUS reads the compressed file
+first: the size of each packet says when much of the picture changed. That gives a shortlist of
+moments, and MOTUS decodes thumbnails of those alone to see which ones differ. It then spreads
+the frames so that rare pictures are included and no long stretch goes without one. Pauses and
+changes in the sound, and speech that matches the question, count as well.
+
+> **Status: pre-release (0.1).** What is described here works and is tested. The results are
+> from development questions, on which the design was tuned; the held-out test is running, and
+> what it will decide was written down beforehand in [bench/PROTOCOL.md](bench/PROTOCOL.md).
 
 Not affiliated with [thu-ml/Motus](https://github.com/thu-ml/Motus), an unrelated world-model
 project. The name is a working name and may change.
 
-> **Status: pre-release, under active development.** Only what is listed as working below
-> exists. There are no accuracy results yet: no model has answered a question through MOTUS.
+<!-- results:start -->
 
-## What works today
+| Method | Screens (synthetic), N = 8 | Screens (synthetic), N = 16 | Video-MME, N = 8 | Video-MME, N = 16 |
+|---|---:|---:|---:|---:|
+| MOTUS | 54.2 | 66.7 | 57.5 | 60.8 |
+| MOTUS, packets only | 48.6 | 55.6 | 55.8 | 61.7 |
+| Even sampling | 34.7 | 47.2 | 59.2 | 59.2 |
+| One frame a second, thinned | 34.7 | 45.8 | -- | -- |
+| Keyframes | 36.1 | 45.8 | -- | -- |
+| Scene score (FFmpeg) | 31.9 | 50.0 | -- | -- |
+| mpdecimate (FFmpeg) | 43.1 | 63.9 | -- | -- |
+| videoctx | 41.7 | 48.6 | -- | -- |
+| claude-real-video | 47.2 | 52.8 | -- | -- |
+| MOTUS, 448 px | 47.2 | 63.9 | 51.7 | 60.8 |
+| Even sampling, 448 px | 29.2 | 51.4 | 55.0 | 60.8 |
+| First allocator, with motion vectors | 44.4 | 56.9 | 53.3 | 60.0 |
+| First allocator, packets only | 50.0 | 63.9 | 51.7 | 58.3 |
 
-| Piece | State |
-|---|---|
-| Probe: container and stream facts from headers | working, tested |
-| Tier 0: one demux pass, per-packet size, time, keyframe flag | working, tested |
-| Frame types (I/P/B) parsed from packet headers, no decoding: H.264, HEVC, VP9, AV1, MPEG-4 Part 2, MPEG-2 | working; tested against decoder-reported types on synthetic encodes |
-| Codec capability detection (motion vectors, QP) on the actual file | working, tested |
-| Novelty v0: packet bytes + keyframes, robust z-scores | working, tested; weights not yet fitted |
-| Tier 1: per-frame motion-vector mean, p95, near-zero fraction and spread, plus mean QP | working, tested; chunked parallel decoding checked identical to one sequential pass |
-| Full novelty (motion terms + bytes + keyframes) | working, tested; weights not yet fitted |
-| Allocator: segments, water-filling over novelty mass, resolution tiers (master doc 5.5) | working, tested on synthetic curves; not yet evaluated on any benchmark |
-| Allocator candidates beyond the doc: frames at calm points within segments instead of novelty peaks (peaks land mid-transition on real footage), and tiers from spatial detail (intra-coding cost) that never spend more pixels than all frames at the middle tier | working, tested on synthetic curves; checked by eye on 2 real videos; the Video-MME dev split decides whether they replace the doc's rules |
-| Frame extraction at chosen times, in display geometry (pixel aspect, rotation) | working; tested bit-exact against sequential decoding, MP4 and MPEG-TS |
-| `motus frames`: file to chosen, extracted frames | working; a 95 s 720p clip takes 0.8 s end to end |
-| Audio signals: sound activity, spectral flux, change points (pause ends, acoustic changes, sound events), no model needed | working; tested on synthetic soundtracks with known events, timestamp gaps and delayed audio in MP4, MPEG-TS and MKV; 425x to 577x realtime on 13 real clips |
-| Transcripts from subtitles: a given file, a sidecar (`name.srt`, `name.en.vtt`), or an embedded text stream | working, tested (SubRip, WebVTT, YouTube rolling captions, MKV); MP4 `mov_text` is read the same way but untested |
-| Semantic change points (lexical TextTiling) and query relevance (BM25) on the transcript | working, tested on synthetic transcripts; not yet evaluated on real speech |
-| Fusion: audio and semantic boundaries with the doc's audio-boundary bonus; query reweighting | working, tested end to end on synthetic clips; not yet evaluated on any benchmark |
-| Speech recognition for videos without subtitles: faster-whisper on CPU (int8), Silero VAD, cues tightened to word timestamps, on the same clock as the frames; kept across re-indexing, replaced by subtitles found later; a missing or failing recogniser is recorded, never fatal | working; tested against a stand-in (call arguments, timing, caching, failures) and with the real `base` model. First minute of 8 dev videos: on the 5 with clear English speech it found 84 to 99% of the subtitle file's words, in 1.8 to 3.1 s per minute of audio; it missed speech under loud music (5% on one sports clip); the other two are mostly music and a Russian vlog |
-| Index and cache: content-addressed, reused across renames, rebuilt on format change | working, tested |
-| MCP server: the doc's 7 tools plus `delete_index`, structured errors, inline or saved frames | working; contract-tested in memory and over stdio |
-| Benchmark harness: Video-MME and EgoSchema loaders; uniform, 1 fps, keyframe, FFmpeg scene-score and mpdecimate baselines; the frame pickers of videoctx and claude-real-video; MOTUS variants and ablations; llama.cpp server backend; resumable runner; cluster-bootstrap CIs and McNemar tests | working; tested against a stand-in server, and the real Qwen3-VL-2B answers on the GPU (its token cost per image is measured exactly); no accuracy results yet |
-
-## Codec support (measured)
-
-Measured with PyAV 19.1 (bundled FFmpeg, libavcodec 63.24) by decoding with motion-vector and
-encoding-parameter export switched on. `motus probe FILE --detect` re-measures on your file.
-
-| Codec | Frame types from packets | Motion vectors | Per-frame QP |
-|---|---|---|---|
-| H.264 | yes | yes | yes |
-| MPEG-4 Part 2 | yes | yes | yes |
-| HEVC | yes | no | no |
-| VP9 | yes | no | yes |
-| AV1 | yes | no | no |
-
-Codecs without motion vectors run on packet statistics only, and MOTUS says so in its output.
-MOTUS decodes with PyAV's bundled FFmpeg, so it does not depend on the system `ffmpeg`.
-
-## Tier 0 speed (synthetic clips, not yet real footage)
-
-On an Intel Core i7-14650HX, a 10-minute 1080p30 H.264 clip (NVENC, B-frames, AAC) takes
-0.23 s for the full Tier 0 pass including frame-type parsing and novelty: about 2,600x
-realtime. The file was in the OS page cache; cold-disk and real-footage numbers will replace
-this. Reproduce with `python scripts/gate_p0.py VIDEO`.
-
-## Tier 1 speed
-
-Motion vectors need a real decode. Measured on the same CPU with 4 decoders, median of 3 runs,
-each result checked identical to a single sequential pass (`python scripts/gate_p1.py VIDEO`):
-
-| Footage | Tier 1 speed |
-|---|---|
-| 5 real Video-MME clips, 1280x720 H.264 (30-95 s) | 82x to 175x realtime |
-| 3 real Video-MME clips, 640x360 H.264 | 257x to 276x realtime |
-| Synthetic 10-minute 1920x1080 H.264 | 41x realtime |
-
-The master doc's bar is 3x realtime at 1080p. No real 1080p clip has been measured yet.
-
-FFmpeg's frame-threaded H.264 decoder exported wrong motion vectors for some B-frames, and
-different ones on each run, in our tests (3 to 15 of 192 frames on a B-frame clip; none with one
-thread). MOTUS therefore never uses frame threading for this pass: it splits the file at
-keyframes and decodes the chunks concurrently, each single-threaded.
-
-## Try it (development install)
-
-```
-uv sync --extra bench
-uv run motus probe clip.mp4 --detect
-uv run motus tier0 clip.mp4 --mode per_type
-uv run motus tier1 clip.mp4 --mode per_type
-uv run motus frames clip.mp4 --budget 16 --out frames/
-uv run motus frames lecture.mp4 --budget 16 --query "when is the proof finished?"
-uv run motus index lecture.mp4 --detail full
-uv run motus overview lecture.mp4
-```
-
-Speech recognition for videos without subtitles is the `asr` extra (`uv sync --extra asr`, or
-`pip install 'motus-mcp[asr]'`). `--whisper-model` picks the model (`base` by default, `small`
-is slower and more accurate, `none` skips it); its weights download on first use, or set
-`MOTUS_WHISPER_DIR` to a folder holding `whisper-base/` and the like.
+<!-- results:end -->
 
 ## Use it from an agent (MCP, stdio)
 
@@ -102,66 +46,117 @@ Not on PyPI yet, so point the agent at this checkout:
 claude mcp add motus -- uv run --directory /path/to/Motus motus-mcp
 ```
 
-Tools: `index_video`, `get_video_overview`, `query_frames`, `get_transcript`,
-`search_moments`, `analyze_video`, `list_indices`, `delete_index`. The server tells the agent to
-read the overview before spending frames and to cite frames by timestamp. Analyses are cached
-by content in `$MOTUS_CACHE` (default `~/.cache/motus`), so a second question about the same
-video costs milliseconds. URLs work when `yt-dlp` is installed (tested with a stand-in script,
-not against a live site). Transcripts come from subtitles (sidecar or embedded), else from
-speech recognition when the `asr` extra is installed (`whisper_model` on `index_video` and
-`analyze_video`); `index_video` says which, or why there is none.
+| Tool | |
+|---|---|
+| `index_video` | analyse a file once (or a URL, when `yt-dlp` is installed); later calls reuse it |
+| `get_video_overview` | segments, sound changes and speech as text, before any frame is spent |
+| `query_frames` | the frames, each with its time, and between them what is said about the question; for the whole video or a range, for a budget in frames or in the model's own tokens, and without those already `seen` |
+| `get_transcript`, `search_moments` | what is said, and where |
+| `analyze_video` | all of it in one call |
+| `list_indices`, `delete_index` | the local cache (`$MOTUS_CACHE`, by default `~/.cache/motus`) |
 
-## Benchmark (`bench/`)
+`query_frames` sends 16 frames of 320 px unless told otherwise, a little larger where the model
+charges no more for it. That is 1,344 tokens for Claude, by its published prices. An agent that
+is not sure yet asks again with `seen`, and gets other frames; for small print it asks for a few
+frames of a short range with a larger `max_side`.
 
-Every method's frames go through the same decoder, resize, JPEG encoder and prompt (lmms-eval's
-Qwen3-VL wording); only which frames, and how large, differ. Rows log measured prompt tokens and
-time per stage, and reruns resume where they stopped. Every download resumes after a dropped
-connection and is checked against pinned sizes and hashes, the `asr` extra's wheels included
-(taken from `uv.lock`), since a plain `uv sync` restarts dropped downloads from the first byte.
+When the video has a transcript, a question also brings the speech that matches it, each line
+next to the frames it was said at. A small model reads it far better there than in a list after
+the frames.
+
+Transcripts come from subtitles (a sidecar file or a track in the video), else from speech
+recognition with faster-whisper on the CPU when the `asr` extra is installed.
+
+## Use it from the command line
 
 ```
 uv sync --extra bench
-uv run python -m bench.data fetch                 # staged downloads: models, ASR, subtitles, videos
-uv pip install --offline --no-index --find-links models/wheels faster-whisper  # ASR, once fetched
-uv run python -m bench.costs --backend qwen3vl-2b  # measure the model's tokens per image
-uv run python -m bench.prep --split dev --jobs 5  # optional: scan and index videos in parallel
-uv run python -m bench.run --task videomme --split dev --backend qwen3vl-2b \
-    --methods uniform,fps1,keyframe,scene,mpdecimate,videoctx,claude-real-video,motus,motus-fast \
-    --budgets 8,16
-uv run python -m bench.score bench/results/videomme-dev-qwen3vl-2b-none-frames
+uv run motus frames clip.mp4 --budget 16 --out frames/
+uv run motus frames lecture.mp4 --query "when is the proof finished?"
+uv run motus index lecture.mp4
+uv run motus overview lecture.mp4
+uv run motus probe clip.mp4 --detect          # what this file's codec gives away
 ```
 
-`--subtitles sampled` puts the cues shown at each method's frames in the prompt (lmms-eval's
-"sampled" mode), and only then may selectors read subtitles. `--match tokens` gives every method
-the visual tokens of N frames at 448 px instead of N frames; MOTUS variants fit their tiers to
-that cap, lowering the least important frames when over it and raising the most important when
-under it. `--plan-only` measures selection without a VLM. After `bench.prep`, runs report no
-preparation times, because jobs that compete for the CPU cannot be timed fairly. The `mpdecimate` baseline
-reimplements FFmpeg's rule in NumPy, because PyAV's FFmpeg build lacks the filter, so its timing
-is not FFmpeg's.
+`--picker segments` is the allocator MOTUS started from, on codec statistics alone. The `asr`
+extra adds speech recognition (`uv sync --extra asr`); its model downloads on first use, or set
+`MOTUS_WHISPER_DIR` to a folder that holds `whisper-base/`.
 
-Two published tools for agents are baselines too, rebuilt from their source at a pinned commit
-(`bench/external.py`). Only their choice of frames is compared, not their prompts, image sizes
-or agent loops:
+## How it chooses
 
-- `videoctx`: its contact sheet, the middle frame of each shot, shots thinned evenly. The shot
-  detector follows PySceneDetect 0.7.4; its colour conversion and resize agree with independent
-  implementations to a rounding step, and its cuts are tested on synthetic clips. Not yet
-  compared with the real library.
-- `claude-real-video`: the frames it keeps, capped with its own `--max-frames` rule. It runs the
-  tool's exact `ffmpeg` command (so it needs `ffmpeg` on PATH); on 18 dev videos the duplicate
-  filter kept the same 4,256 of 5,299 candidates as the tool's own code. One call to its MCP tool
-  shows the *first* frames it kept instead (12 by default) and leaves paging to the agent; that
-  is not benchmarked, because in a single-call test it would be a straw man.
+1. **Read, don't decode.** One pass over the packets: sizes, times, keyframes. The soundtrack is
+   decoded, for pauses and changes. Subtitles are read if there are any.
+2. **Shortlist.** Up to 128 keyframes, which decode alone; the largest bursts of data whose
+   outcome no keyframe shows; sound changes; the stretches of speech that match the question
+   best; and one candidate for every even step in time.
+3. **Look.** A 64-pixel thumbnail of each of those, and of nothing else.
+4. **Spread.** One moment after another, always the one farthest from all those taken, counting
+   time and how much of the picture differs. Moments that the question points at, by time or by
+   what is said, count for more. No stretch is left longer than 2.5 even steps.
+5. **Say what is said.** Speech that matches the question is printed between the frames, where it
+   belongs in time.
+
+With one unchanging picture this is even sampling. In a film, where every shot is new, looks
+stop telling moments apart and time decides again.
+
+## Codec support (measured)
+
+| Codec | Packet sizes, frame types | Motion vectors | Per-frame QP |
+|---|---|---|---|
+| H.264, MPEG-4 Part 2 | yes | yes | yes |
+| HEVC, AV1 | yes | no | no |
+| VP9 | yes | no | yes |
+
+The default needs packet sizes only. Motion vectors are used by `--detail full`; they take a
+full decode, and FFmpeg exports none for HEVC, VP9 and AV1. Measured with PyAV 19.1, whose
+bundled FFmpeg does all decoding, so the system's `ffmpeg` is not needed. `motus probe FILE
+--detect` measures your file.
+
+## Reproduce the benchmark
+
+Every method's frames go through the same decoder, resize, JPEG encoder and prompt; only the
+choice of frames differs. Budgets are matched in tokens, captions included. Interrupted runs
+resume, and every answer is logged with its frames, tokens and probabilities.
+
+```
+uv sync --extra bench
+uv run python -m bench.data fetch                      # models, videos and subtitles, about 52 GB
+uv run python -m bench.screens --split test            # makes the synthetic screen recordings
+uv run python -m bench.talks --split test              # and the talks (needs espeak-ng)
+uv run python -m bench.costs --backend qwen3vl-2b      # measures the model's tokens per image
+uv run python -m bench.prep --task screens --split test
+uv run python -m bench.run --task screens --split test --backend qwen3vl-2b --untimed \
+    --match tokens --budgets 8,16 --name test-2b-screens \
+    --methods uniform-320,scout-320,videoctx-320,claude-real-video-320
+uv run python -m bench.report bench/results/test-2b-*  # the protocol's questions, answered
+```
+
+Baselines: even sampling (`uniform`), one frame a second (`fps1`), keyframes, FFmpeg's scene
+score and `mpdecimate` (its rule in NumPy, because PyAV's FFmpeg lacks the filter), and the
+frame pickers of two published tools, rebuilt from their source at a pinned commit
+(`bench/external.py`):
+
+- `videoctx`: its contact sheet, the middle frame of each shot. The shot detector follows
+  PySceneDetect 0.7.4 and was checked piece by piece, not against the library itself.
+- `claude-real-video`: the frames it keeps, capped by its own rule. The duplicate filter kept
+  the same 4,256 of 5,299 candidates as the tool's own code on 18 videos.
+
+Only their choice of frames is compared, not their prompts or their agents.
+
+## What has not been tested
+
+- Accuracy with hosted models (Claude, GPT, Gemini). Their prices come from documentation.
+- Videos from a real `yt-dlp` download, and MP4 files with `mov_text` subtitles.
+- Real screen recordings: the ones in the benchmark are drawn by a program.
+- macOS and Windows, and Python versions other than 3.12.
 
 ## Research positioning
 
-MOTUS does not claim to invent codec-domain frame selection. Selecting frames from signals in
-the compressed bitstream was shown by **CodecSelect** (Zanella et al., arXiv 2611.36681), and
-**CoPE-VideoLM** (arXiv 2602.13191) uses codec primitives at the token level. MOTUS aims to be a
-usable, model-agnostic tool built on the signals FFmpeg exposes publicly. It does not use
-CodecSelect's residual-energy or intra-block-ratio signals, which FFmpeg's public API does not
-export.
+MOTUS does not claim to have invented choosing frames from the compressed bitstream.
+**CodecSelect** (Zanella et al., arXiv 2611.36681) does so from residual energy and intra-block
+ratio, and other work feeds codec signals to the model itself. MOTUS is a tool for agents that
+works with any model, uses only what a demultiplexer returns before it looks, and says what it
+cost.
 
 ## License
 
