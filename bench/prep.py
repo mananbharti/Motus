@@ -18,7 +18,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
 from bench.methods import check_asr, methods
-from bench.tasks import Question, load
+from bench.tasks import TASKS, Question, load
 
 log = logging.getLogger("bench.prep")
 MARK = "PREPARED_IN_PARALLEL"
@@ -68,7 +68,7 @@ def prepare(names: list[str], questions: list[Question], cache: Path, jobs: int)
 
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="python -m bench.prep")
-    p.add_argument("--task", choices=["videomme", "egoschema"], default="videomme")
+    p.add_argument("--task", choices=TASKS, default="videomme")
     p.add_argument("--split", choices=["dev", "test"], default="dev")
     p.add_argument("--durations", type=lambda s: s.split(","), help="e.g. short,medium")
     p.add_argument("--methods", type=lambda s: s.split(","), help="default: every method")

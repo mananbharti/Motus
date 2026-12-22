@@ -62,7 +62,7 @@ from bench.methods import (
     innermost,
     methods,
 )
-from bench.tasks import Question, load
+from bench.tasks import TASKS, Question, load
 from bench.vlm import BACKENDS, Client, Server, model_files
 from motus import __version__
 from motus.excerpts import estimate_tokens
@@ -422,7 +422,7 @@ def run(args: argparse.Namespace) -> Path:
 
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="python -m bench.run", description=__doc__.split("\n\n")[0])
-    p.add_argument("--task", choices=["videomme", "egoschema"], default="videomme")
+    p.add_argument("--task", choices=TASKS, default="videomme")
     p.add_argument("--split", choices=["dev", "test"], default="dev")
     p.add_argument("--backend", choices=sorted(BACKENDS), default="qwen3vl-2b")
     p.add_argument("--methods", type=lambda s: s.split(","), default=["uniform", "motus"])

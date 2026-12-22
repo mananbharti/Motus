@@ -31,7 +31,7 @@ import numpy as np
 from bench import prompt
 from bench.methods import DEFAULT_SIDE, Motus
 from bench.run import RESULTS, _git, _warm_up
-from bench.tasks import Question, load
+from bench.tasks import TASKS, Question, load
 from bench.vlm import BACKENDS, Client, Server
 from motus.frames import extract
 from motus.index import VideoIndex
@@ -140,7 +140,7 @@ def run(
 
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="python -m bench.moments")
-    p.add_argument("--task", choices=["videomme", "egoschema"], default="videomme")
+    p.add_argument("--task", choices=TASKS, default="videomme")
     p.add_argument("--split", choices=["dev"], default="dev")
     p.add_argument("--durations", type=lambda s: s.split(","), help="e.g. short,medium")
     p.add_argument("--backend", choices=sorted(BACKENDS), default="qwen3vl-2b")

@@ -123,6 +123,21 @@ class Uniform(Method):
         return Plan(tuple((t, self.side) for t in times), 0.0, time.perf_counter() - start)
 
 
+class Oracle(Uniform):
+    """Uniform sampling with one frame moved to the middle of the event the question is about: a
+    ceiling, not a method. Only the ``screens`` task knows where its events are."""
+
+    def __init__(self, side: int = DEFAULT_SIDE) -> None:
+        super().__init__(side)
+        self.name = self.name.replace("uniform", "oracle")
+
+    def plan(self, q: Question, req: Request) -> Plan:
+        plan = super().plan(q, req)
+        middle = (float(q.meta["t0"]) + float(q.meta["t1"])) / 2
+        _, *rest = sorted(plan.frames, key=lambda f: abs(f[0] - middle))
+        return replace(plan, frames=tuple(sorted([(middle, self.side), *rest])))
+
+
 class Fps(Method):
     name = "fps1"
 
@@ -478,7 +493,9 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
     flat = AllocatorConfig(tiers=(448, 448, 448))
     plain: dict[str, Callable[[], Method]] = {
         "uniform": Uniform,
-        **{f"uniform-{side}": partial(Uniform, side) for side in (160, 224, 320, 896)},
+        **{f"uniform-{side}": partial(Uniform, side) for side in (160, 224, 320, 640, 896)},
+        "oracle": Oracle,
+        **{f"oracle-{side}": partial(Oracle, side) for side in (224, 320, 640, 896)},
         "fps1": Fps,
         "keyframe": lambda: Keyframes(cache),
         "scene": lambda: Scene(cache),
