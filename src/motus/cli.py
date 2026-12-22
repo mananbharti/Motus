@@ -1,7 +1,4 @@
-"""Command line: ``motus probe``, ``tier0``, ``tier1``, ``frames``, ``index`` and ``overview``.
-
-More subcommands (index, overview, frames, analyze) land with the allocator and the index.
-"""
+"""Command line: ``motus probe``, ``tier0``, ``tier1``, ``frames``, ``index`` and ``overview``."""
 
 from __future__ import annotations
 
@@ -13,7 +10,7 @@ import time
 import numpy as np
 
 from motus import __version__
-from motus.branding import CLI_NAME, PROJECT_NAME
+from motus.branding import CLI_NAME, PROJECT_NAME, TAGLINE
 from motus.errors import MotusError
 
 
@@ -215,7 +212,10 @@ WHISPER_HELP = (
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog=CLI_NAME, description=f"{PROJECT_NAME} {__version__}")
+    ap = argparse.ArgumentParser(
+        prog=CLI_NAME, description=f"{PROJECT_NAME} {__version__}: {TAGLINE}"
+    )
+    ap.add_argument("--version", action="version", version=f"{PROJECT_NAME} {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("probe", help="container and stream facts")
     p.add_argument("file")
@@ -248,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
         choices=["scout", "segments"],
         default="scout",
         help="scout: look at thumbnails of the likeliest moments (what the MCP server does); "
-        "segments: the master doc's allocator, on codec statistics alone",
+        "segments: the first design, on codec statistics alone",
     )
     f.add_argument("--side", type=int, default=320, help="longer side of a scout's frames")
     f.add_argument(
@@ -261,7 +261,7 @@ def main(argv: list[str] | None = None) -> int:
         "--tier-by",
         choices=["novelty", "spatial"],
         default="novelty",
-        help="rank frames for resolution tiers by novelty (the doc) or by spatial detail",
+        help="rank frames for resolution tiers by novelty or by spatial detail",
     )
     f.add_argument("--spread-weight", type=float, default=0.0)
     f.add_argument("--workers", type=int, default=4, help="decoders reading motion vectors")

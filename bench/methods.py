@@ -6,7 +6,7 @@ sends every method's frames through the same decoder, resize, JPEG encoder and p
 is cached on disk together with the time it took, so its cost is measured once and reported
 with every question about that video.
 
-Baselines (master doc 6.1), all at DEFAULT_SIDE on the longer side unless named otherwise:
+Baselines, all at DEFAULT_SIDE on the longer side unless named otherwise:
   uniform     N frames at the centres of N equal slices of the video
   uniform-160, -224, -320, -896  the same at another size; when tokens are matched, as many
               frames as the tokens of N frames at DEFAULT_SIDE buy: frames traded for resolution
@@ -591,20 +591,20 @@ def innermost(method: Method) -> Method:
     return method
 
 
-V2 = AllocatorConfig(within="settled", tier_by="spatial")  # candidates, not the doc's rules
-ASR_MODEL = "base"  # the doc's default; resolved to <models>/whisper-base by the runner
+V2 = AllocatorConfig(within="settled", tier_by="spatial")  # candidates, off by default
+ASR_MODEL = "base"  # resolved to <models>/whisper-base by the runner
 
 
 def methods(cache: Path) -> dict[str, Callable[[], Method]]:
     """Every method the runner knows, by name.
 
-    ``motus`` and ``motus-fast`` follow the doc's allocator (5.5). ``-v2`` adds two candidate
-    changes, each also alone so a win can be credited: ``-settled`` (frames at calm points
+    ``motus`` and ``motus-fast`` are the first design, :mod:`motus.allocator`. ``-v2`` adds two
+    candidate changes, each also alone so a win can be credited: ``-settled`` (frames at calm points
     within segments, not novelty peaks) and ``-spatial`` (tiers by intra-coding cost, not by
     novelty). Which one ships is decided on the dev split, never on test. ``motus-asr`` reads
     speech from the soundtrack instead of the subtitle file (see :class:`Motus`).
 
-    ``shares*`` are candidates for replacing the doc's allocator (:mod:`motus.shares`), on packet
+    ``shares*`` are candidates for replacing it (:mod:`motus.shares`), on packet
     statistics only. With matched tokens they send as many frames at the smallest tier as the
     budget buys. ``-settle`` is even coverage at calm moments, ``-novelty`` adds a large novelty
     share and nothing else, ``-rare`` a large share for pictures that are unusual in the video

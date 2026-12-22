@@ -50,6 +50,9 @@ dev = [
 [tool.hatch.build.targets.wheel]
 packages = ["src/motus"]
 
+[tool.hatch.build.targets.sdist]
+only-include = ["src/motus"]  # and what every archive has: README, LICENSE, pyproject.toml
+
 [tool.ruff]
 line-length = 100
 target-version = "py310"

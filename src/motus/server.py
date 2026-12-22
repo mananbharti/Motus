@@ -1,4 +1,4 @@
-"""MCP server (master doc 5.7): video input for agents, over stdio.
+"""MCP server: video input for agents, over stdio.
 
 Tools: ``index_video``, ``get_video_overview``, ``query_frames``, ``get_transcript``,
 ``search_moments``, ``analyze_video``, ``list_indices``, ``delete_index``. Errors come back as

@@ -1,6 +1,6 @@
 """Structured errors: every failure carries a stable code, a message and a hint.
 
-MCP tools return these as data instead of tracebacks (master doc, section 5.7).
+MCP tools return these as data instead of tracebacks.
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
-"""MOTUS: codec-domain video input allocation for AI agents.
+"""MOTUS: video input for AI agents.
 
-Reads a video's compressed bitstream and audio track on CPU and decides which frames a
-vision-language model should see, and at what resolution, before any model sees a pixel.
+Reads a video's packet sizes and sound on the CPU, looks at a few thumbnails, and decides which
+frames a model should see before any model sees the video.
 """
 
 from motus.branding import PROJECT_NAME, TAGLINE

@@ -1,4 +1,4 @@
-"""Speech recognition: the transcript of last resort (master doc 5.4).
+"""Speech recognition: the transcript of last resort.
 
 Subtitles win when they exist (:mod:`motus.transcript`). Otherwise faster-whisper (Whisper
 converted to CTranslate2) transcribes the soundtrack on the CPU with int8 weights. The audio goes
@@ -146,7 +146,7 @@ def transcribe(
 
 def attempt(path: str | Path, model: str) -> tuple[Transcript | None, dict[str, Any]]:
     """:func:`transcribe`, with the outcome recorded instead of raised: indexing goes on without
-    a transcript when speech recognition is missing or fails (master doc 5.4)."""
+    a transcript when speech recognition is missing or fails."""
     start = time.perf_counter()
     try:
         tr = transcribe(path, model)

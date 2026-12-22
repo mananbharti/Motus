@@ -1,6 +1,6 @@
 """Transcripts: timed text for the text layer, semantic change points and query relevance.
 
-Sources, first found wins (master doc 5.4, with the plan's "subtitles before ASR"):
+Sources, first found wins:
 
 1. a subtitle file the caller names;
 2. a sidecar next to the video: ``name.srt`` / ``name.vtt``, or ``name.<lang>.srt`` as yt-dlp
@@ -11,9 +11,8 @@ Speech recognition is the fallback when none of these exist; it is not part of t
 
 Semantic change points use lexical cohesion (TextTiling): TF-IDF vectors of the words spoken in
 the ``window_s`` before and after each cue; where their similarity dips, the topic likely
-changed. The master doc suggests sentence embeddings (bge-small); lexical cohesion needs no
-model download and is the v0.1 method. Query relevance and search are BM25 over ~5 s windows
-(``WINDOW_S``): short enough to point at the moment, long enough to hold a sentence.
+changed. Unlike sentence embeddings this needs no model. Query relevance and search are BM25 over
+~5 s windows (``WINDOW_S``): short enough to point at the moment, long enough to hold a sentence.
 """
 
 from __future__ import annotations

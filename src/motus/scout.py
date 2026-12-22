@@ -15,7 +15,7 @@ early, because nothing else looks like it. Looks are measured against what usual
 one to the next: in a film every shot is new, so none is unusual, and time decides again. In any
 case no long stretch goes without a frame.
 
-Not in the master doc, whose allocator (:mod:`motus.allocator`) goes by packet statistics alone.
+The first design, :mod:`motus.allocator`, goes by packet statistics alone.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Index and cache (master doc 5.6): analyse a video once, then answer many questions from disk.
+"""Index and cache: analyse a video once, then answer many questions from disk.
 
     <cache>/<video_id>/index.json    facts, change points, transcript, timings, notes
     <cache>/<video_id>/signals.npz   per-frame arrays: time, novelty, spatial detail, keyframe,
@@ -276,7 +276,7 @@ class VideoIndex:
         }
 
     def overview(self, rows: int | None = None) -> dict[str, Any]:
-        """The text layer: what the video holds, without pixels (master doc 5.7)."""
+        """The text layer: what the video holds, without pixels."""
         m = self.meta
         video = m["media"]["video"]
         n = rows if rows is not None else int(min(16, max(4, round(self.duration_s / 20))))

@@ -9,7 +9,7 @@ a small part of a full decode: about 0.3 s for five minutes of 720p H.264, 3 s f
 talking head of a talk, 0.01 for a slide shown once. Rare looks deserve more frames per second
 than common ones (:mod:`motus.shares` uses its inverse).
 
-Not in the master doc. These are the only pixels MOTUS decodes to choose frames.
+These are the only pixels MOTUS decodes to choose frames.
 """
 
 from __future__ import annotations

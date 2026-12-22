@@ -239,7 +239,7 @@ def families(t: Rows) -> dict[str, list[Versus]]:
         "1. Brief events": all_of("screens", OURS, [EVEN]),
         "2. Published tools": all_of("screens", OURS, TOOLS),
         "4. What looking is worth": all_of("screens", OURS, [NO_LOOKS]),
-        "5. The master doc's allocator (gate P2)": all_of("videomme", "motus", ["uniform"]),
+        "5. The first allocator": all_of("videomme", "motus", ["uniform"]),
         "6. What is said": [v for v in said if v is not None],
     }
 

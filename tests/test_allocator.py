@@ -209,7 +209,7 @@ def test_settled_picking_avoids_the_change_in_progress() -> None:
     nov[burst] = 1.5
     peak = allocate(t, nov, 1, config=AllocatorConfig(peak_z=99))
     settled = allocate(t, nov, 1, config=AllocatorConfig(peak_z=99, within="settled"))
-    assert 9.0 <= peak.frames[0].t < 11.0  # the doc's rule shows the change mid-way
+    assert 9.0 <= peak.frames[0].t < 11.0  # peak picking shows the change mid-way
     (f,) = settled.frames
     assert not 8.5 <= f.t < 11.45  # a calm second around it: clear of the burst
     assert 5.0 <= f.t < 15.0  # in the middle half of the segment

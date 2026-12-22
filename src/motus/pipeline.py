@@ -8,7 +8,7 @@ for codecs whose decoder exports them (H.264, MPEG-4 Part 2) and falls back to p
 elsewhere, saying so in ``notes``. Audio is decoded in a thread alongside motion decoding, and so
 is speech recognition when it is asked for and the video has no subtitles (:mod:`motus.asr`).
 
-Fusion (master doc 5.5): audio change points and, when a transcript exists, semantic shifts
+Fusion in the segment allocator: audio change points and, when a transcript exists, semantic shifts
 become extra segment boundaries, each with the audio-boundary bonus. A query multiplies novelty
 mass by ``1 + query_weight * relevance``, where relevance is the BM25 match of the transcript
 around each frame, scaled so the best window is 1.
@@ -204,10 +204,11 @@ def choose(
     seen: Sequence[float] = (),
     notes: list[str] | None = None,
 ) -> Allocation:
-    """Allocate ``budget`` frames within ``[t0, t1]`` from cached signals, by the doc's segments
-    or by one of the candidates to replace them: :mod:`motus.shares` when ``shares`` are given,
-    :mod:`motus.scout` when ``scout`` is (which also needs the packets' ``size`` and a ``look``
-    at frames). Only these two know what to do with frames ``seen`` before."""
+    """Allocate ``budget`` frames within ``[t0, t1]`` from cached signals, by the segments
+    of :mod:`motus.allocator` or by what may stand in for them: :mod:`motus.shares` when
+    ``shares`` are given, :mod:`motus.scout` when ``scout`` is (which also needs the packets'
+    ``size`` and a ``look`` at frames). Only these two know what to do with frames ``seen``
+    before."""
     eligible = ~hidden
     if t0 is not None:
         eligible &= t >= t0

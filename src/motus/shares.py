@@ -1,6 +1,6 @@
 """Shares: split a frame budget between even coverage and whatever stands out.
 
-A candidate replacement for the segment allocator of the master doc (5.5), not in the doc. Every
+An alternative to the segment allocator (:mod:`motus.allocator`), kept for comparison. Every
 signal is turned into a density over time with mean 1, and the densities are mixed with fixed
 shares; frames then go at equal steps of the mixture's cumulative mass, one per step:
 

@@ -1,9 +1,7 @@
 """Audio signals for allocation: sound activity, spectral flux and acoustic change points.
 
 The first audio stream is decoded once with PyAV, resampled to 16 kHz mono and reduced to 10 ms
-features in blocks, several at a time, so memory stays flat on long files. No model is needed
-(master doc 5.4 lists
-silero-VAD or ``silencedetect`` plus spectral-flux peaks; this is the energy-based option):
+features in blocks, several at a time, so memory stays flat on long files. No model is needed:
 
 - activity: log energy against the file's own floor and peak, with hysteresis. It detects
   sound, not speech: music and noise count as active.

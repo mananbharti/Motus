@@ -1,4 +1,4 @@
-"""Tier 1: motion-vector and quantiser statistics from one decode pass (master doc, section 5.3).
+"""Tier 1: motion-vector and quantiser statistics from one decode pass.
 
 The video is decoded with ``flags2=+export_mvs`` and ``export_side_data=venc_params`` and each
 frame's side data is reduced to a few numbers. Only bitstream syntax is used, so the in-loop

@@ -6,8 +6,6 @@ windows of a few cues. Windows are taken best match first (BM25 against the ques
 ``match`` of the budget is spent; the rest buys windows spread evenly over the video, since many
 questions ("what is the video about?") match no words in particular. A window costs its line as
 printed, time stamp included.
-
-Not in the master doc, whose one-shot tool returns the three best windows whatever they cost.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Per-frame novelty from bitstream signals (master doc, section 5.3).
+"""Per-frame novelty from bitstream signals.
 
     novelty(t) = w1 * norm(mv_mag_mean(t)) + w2 * norm(mv_mag_p95(t))
                + w3 * norm(log(packet_bytes(t))) + w4 * is_keyframe_or_scene_boundary(t)
@@ -8,14 +8,14 @@ only, or a codec without motion vectors) its term is dropped and the remaining w
 scaled up so they keep the same total; missing values are never filled with zeros.
 
 Packet bytes can be normalised three ways (``BytesMode``):
-- ``raw``: the doc's formula, z-score of log bytes over all frames.
+- ``raw``: z-score of log bytes over all frames.
 - ``per_type``: log bytes centred on the median of their own picture type (I, P, B, hidden),
   so an I-frame is compared with other I-frames instead of looking novel just for being an
   I-frame. One pooled robust scale is used for all types: a type with only a few frames (often
   the I-frames) would otherwise get an unstable scale of its own.
 - ``per_type_detrended``: ``per_type`` after subtracting a slow per-type trend (block medians
   over ``detrend_s`` seconds), which removes bitrate drift from rate control.
-``raw`` is the default until the dev split shows otherwise (ablation target).
+``raw`` is the default.
 
 Motion-vector statistics are always centred per picture type (``motion_signal``): a vector spans
 the distance to its reference, so P-frames that follow B-frames report several frames' motion.
@@ -107,14 +107,14 @@ def motion_signal(values: F64, packets: VideoPackets) -> F64 | None:
 
 @dataclass(frozen=True)
 class NoveltyWeights:
-    """Hand-set initial weights. Fit on the dev split only, never on test (master doc 5.3)."""
+    """Hand-set weights; nothing here was fitted to a benchmark."""
 
     mv_mean: float = 1.0
     mv_p95: float = 0.5
     log_bytes: float = 1.0
     boundary: float = 0.5
-    # Not in the doc's formula. Localised action (one object moving in a static shot) barely
-    # moves the mean or p95 but shows up as spread. Off until the dev split says otherwise.
+    # Localised action (one object moving in a static shot) barely moves the mean or p95 but
+    # shows up as spread. Off, and not in the formula above.
     mv_spread: float = 0.0
 
     @property

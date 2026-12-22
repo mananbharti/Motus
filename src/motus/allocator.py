@@ -1,4 +1,7 @@
-"""Allocator: which frames to show a model, and at what resolution (master doc, section 5.5).
+"""Allocator: which frames to show a model, and at what resolution, by codec statistics alone.
+
+MOTUS's first design. The server uses :mod:`motus.scout`, which also looks at thumbnails; this one
+stays as ``--picker segments`` and as a baseline of the benchmark.
 
 Input is a per-frame novelty curve on the video's own frame grid plus candidate boundaries;
 output is a time-ordered list of frames with a resolution tier each, and a manifest that says
@@ -12,24 +15,22 @@ how the budget was spent.
    dense boundaries (a keyframe every few seconds) this step, not step 3, decides where frames go:
    every surviving segment then gets exactly one.
 3. Water-fill. Segment mass is the time integral of ``softplus(novelty)`` (novelty is a z-score
-   and can be negative; the doc leaves the transform open), plus ``boundary_bonus_s`` seconds of
-   the curve's median density for each extra boundary inside the segment (the doc's audio-boundary
-   bonus; it leaves the size open). Each segment gets at least one frame,
-   the rest in proportion to ``mass ** alpha`` (``alpha=1`` proportional, ``0`` uniform), rounded
+   and can be negative), plus ``boundary_bonus_s`` seconds of the curve's median density for each
+   extra boundary inside the segment. Each segment gets at least one frame, the rest in proportion to ``mass ** alpha`` (``alpha=1`` proportional, ``0`` uniform), rounded
    by largest remainder so the counts sum exactly to the budget, and capped by what fits in the
    segment at ``min_spacing_s``.
-4. Pick frames. ``within="peaks"`` (the doc): highest-novelty frames at least ``min_spacing_s``
+4. Pick frames. ``within="peaks"``: highest-novelty frames at least ``min_spacing_s``
    apart, with the frame at each extra boundary raised by ``boundary_pick_z`` so that where the
    picture is flat, the moment the sound or topic changed is the one shown.
    ``within="stratified"``: the segment cut into equal parts, the peak of each part; it trades
-   some peak focus for coverage (an ablation target).
-   ``within="settled"`` (not in the doc): equal parts too, but in the middle half of each part the
+   some peak focus for coverage.
+   ``within="settled"``: equal parts too, but in the middle half of each part the
    calmest frame (lowest novelty averaged over +-``settle_s``). Novelty still decides how many
    frames a segment gets; the frames themselves avoid the change in progress (a slide sliding
    in, a dissolve, motion blur), which peak picking lands on.
-5. Tier. ``tier_by="novelty"`` (the doc): within the chosen set, the top ``top_q`` by novelty
+5. Tier. ``tier_by="novelty"``: within the chosen set, the top ``top_q`` by novelty
    get the largest tier, the bottom ``bottom_q`` the smallest, the rest the middle one.
-   ``tier_by="spatial"`` (not in the doc): pixels follow detail, not motion. ``spatial`` is the
+   ``tier_by="spatial"``: pixels follow detail, not motion. ``spatial`` is the
    intra-coding cost of each frame's shot; every frame starts at the middle tier, frames below
    ``spatial_low`` times the median of the chosen set drop to the smallest, and the pixels that
    frees go to frames above ``spatial_high`` times the median, most detailed first, one step to

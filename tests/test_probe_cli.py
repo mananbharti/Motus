@@ -103,7 +103,7 @@ def test_cli_frames(clip, tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
     out = json.loads(capsys.readouterr().out)
     assert out["signal_tier"] == 0 and [f["tier"] for f in out["frames"]] == [160] * 6
 
-    segments = ["--picker", "segments"]  # the master doc's allocator, with motion vectors
+    segments = ["--picker", "segments"]  # the first allocator, with motion vectors
     assert main([*args, *segments]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["signal_tier"] == 1 and len(out["frames"]) == 6 and not out["notes"]
