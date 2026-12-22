@@ -467,6 +467,13 @@ def test_run_end_to_end(
     with pytest.raises(ValueError, match="only Video-MME has them"):
         load("egoschema", "dev", data, ["short"])
 
+    heard = go("--plan-only", "--subtitled", "--name", "heard")
+    assert len((heard / "plans.jsonl").read_text().splitlines()) == len(rows)
+    for srt in data.rglob("*.srt"):
+        srt.unlink()
+    with pytest.raises(SystemExit, match="no videomme/dev videos"):
+        go("--plan-only", "--subtitled", "--name", "none-heard")
+
     score.main([str(out), "--by", "task_type"])
     table = [line for line in capsys.readouterr().out.splitlines() if "| uniform |" in line]
     assert table[-3] == "| 2 | uniform | 100 | 0 |"  # "A" for two frames: right on counting only

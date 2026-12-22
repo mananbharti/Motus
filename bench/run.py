@@ -315,7 +315,7 @@ def _ahead(items: Iterator[Item], n: int) -> Iterator[Item]:
 
 def run(args: argparse.Namespace) -> Path:
     loaded = load(args.task, args.split, args.data, args.durations)
-    qs = loaded.questions
+    qs = [q for q in loaded.questions if q.subtitles is not None or not args.subtitled]
     if args.videos:
         keep = sorted({q.video for q in qs})[: args.videos]
         qs = [q for q in qs if q.video in keep]
@@ -430,6 +430,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--methods", type=lambda s: s.split(","), default=["uniform", "motus"])
     p.add_argument("--budgets", type=lambda s: [int(x) for x in s.split(",")], default=[8, 16])
     p.add_argument("--subtitles", choices=["none", "sampled", "full", "budgeted"], default="none")
+    p.add_argument(
+        "--subtitled", action="store_true", help="only questions whose video comes with subtitles"
+    )
     p.add_argument("--match", choices=["frames", "tokens"], default="frames")
     p.add_argument(
         "--durations", type=lambda s: s.split(","), help="Video-MME classes, e.g. short,medium"
