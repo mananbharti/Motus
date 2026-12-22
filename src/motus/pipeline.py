@@ -17,6 +17,7 @@ around each frame, scaled so the best window is 1.
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -40,6 +41,7 @@ from motus.novelty import (
 )
 from motus.packets import VideoPackets, read_tier0
 from motus.probe import MediaInfo, probe
+from motus.scout import Look, Scout, allocate_scout
 from motus.shares import Shares, allocate_shares
 from motus.transcript import Transcript, load_transcript, relevance, semantic_shifts
 
@@ -195,10 +197,16 @@ def choose(
     config: AllocatorConfig = AllocatorConfig(),
     shares: Shares | None = None,
     common: F64 | None = None,
+    scout: Scout | None = None,
+    size: F64 | None = None,
+    look: Look | None = None,
+    seen: Sequence[float] = (),
     notes: list[str] | None = None,
 ) -> Allocation:
     """Allocate ``budget`` frames within ``[t0, t1]`` from cached signals, by the doc's segments
-    or, when ``shares`` are given, by :mod:`motus.shares`."""
+    or by one of the candidates to replace them: :mod:`motus.shares` when ``shares`` are given,
+    :mod:`motus.scout` when ``scout`` is (which also needs the packets' ``size`` and a ``look``
+    at frames). Only these two know what to do with frames ``seen`` before."""
     eligible = ~hidden
     if t0 is not None:
         eligible &= t >= t0
@@ -212,6 +220,26 @@ def choose(
         else:
             match = relevance(transcript, query, t)
             weight = 1.0 + query_weight * match
+    if scout is not None:
+        if size is None or look is None:
+            raise ValueError("scouting needs packet sizes and a way to look at frames")
+        return allocate_scout(
+            t,
+            novelty,
+            size,
+            keyframe,
+            budget,
+            look,
+            eligible=eligible,
+            relevance=match,
+            question=query,
+            points=[c.t for c in change_points],
+            source_long_side=source_long_side,
+            spatial=spatial,
+            config=config,
+            scout=scout,
+            seen=seen,
+        )
     if shares is not None:
         return allocate_shares(
             t,
@@ -226,6 +254,7 @@ def choose(
             spatial=spatial,
             config=config,
             shares=shares,
+            seen=seen,
         )
     return allocate(
         t,

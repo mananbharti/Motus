@@ -23,6 +23,7 @@ import re
 import shutil
 import tempfile
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,7 +38,10 @@ from motus.allocator import Allocation, AllocatorConfig, Frame
 from motus.audio import ChangePoint, dedupe
 from motus.frames import extract
 from motus.looks import Looks, at, commonness, read_looks
+from motus.packets import read_tier0
 from motus.pipeline import Detail, analyse, choose
+from motus.scout import SIDE as LOOK_SIDE
+from motus.scout import Scout
 from motus.shares import Shares
 from motus.transcript import Transcript, load_transcript, semantic_shifts
 
@@ -49,6 +53,8 @@ _ID = re.compile(r"^[0-9a-f]{16}$")
 
 F64 = npt.NDArray[np.float64]
 BOOL = npt.NDArray[np.bool_]
+I64 = npt.NDArray[np.int64]
+U8 = npt.NDArray[np.uint8]
 
 
 def cache_root(cache: str | Path | None = None) -> Path:
@@ -96,6 +102,8 @@ class VideoIndex:
     key: BOOL
     hidden: BOOL
     transcript: Transcript | None
+    bytes: F64 | None = None  # packet sizes; None in indexes made before they were kept
+    thumbs_s: float = 0.0  # spent on thumbnails so far, this session and before
 
     @property
     def source(self) -> Path:
@@ -145,6 +153,8 @@ class VideoIndex:
         use_transcript: bool = True,
         config: AllocatorConfig = AllocatorConfig(),
         shares: Shares | None = None,
+        scout: Scout | None = None,
+        seen: Sequence[float] = (),
         notes: list[str] | None = None,
     ) -> Allocation:
         """Choose ``budget`` frames. ``use_audio`` / ``use_transcript`` switch those signals off
@@ -172,8 +182,50 @@ class VideoIndex:
             config=config,
             shares=shares,
             common=self.commonness() if shares is not None and shares.rare > 0 else None,
+            scout=scout,
+            size=self.packet_bytes() if scout is not None else None,
+            look=self.thumbnails,
+            seen=seen,
             notes=notes,
         )
+
+    def _video(self) -> Path:
+        if not self.source.is_file():
+            raise errors.source_missing(str(self.source), self.video_id)
+        return self.source
+
+    def packet_bytes(self) -> F64:
+        """The size of every frame's packet."""
+        if self.bytes is None:
+            self.bytes = read_tier0(self._video(), audio=False).video.size.astype(np.float64)
+            _save(self)
+        return self.bytes
+
+    def thumbnails(self, frames: I64) -> U8:
+        """Thumbnails of these frames (indices, ascending). Each is decoded once and then kept
+        next to the index."""
+        f = self.root / "thumbs.npz"
+        have, thumbs = np.zeros(0, dtype=np.int64), np.zeros((0, 1, 1, 3), dtype=np.uint8)
+        if f.is_file():
+            try:
+                with np.load(f) as z:
+                    have, thumbs, self.thumbs_s = z["frame"], z["thumbs"], float(z["seconds"])
+            except (OSError, ValueError, KeyError):
+                pass  # damaged: read them again
+        missing = np.setdiff1d(frames, have)
+        if missing.size:
+            start = time.perf_counter()
+            got = extract(self._video(), [(float(self.t[k]), LOOK_SIDE) for k in missing])
+            new = np.stack([np.asarray(g.image) for g in got])
+            thumbs = np.concatenate([thumbs, new]) if have.size else new
+            have = np.concatenate([have, missing])
+            order = np.argsort(have)
+            have, thumbs = have[order], thumbs[order]
+            self.thumbs_s += time.perf_counter() - start
+            self.root.mkdir(parents=True, exist_ok=True)
+            _save_arrays(f, frame=have, thumbs=thumbs, seconds=np.array(self.thumbs_s))
+        out: U8 = thumbs[np.searchsorted(have, frames)]
+        return out
 
     def looks(self) -> Looks:
         """Thumbnails of the keyframes, read on first use and kept next to the index."""
@@ -184,9 +236,7 @@ class VideoIndex:
                     return Looks(z["t"], z["thumbs"], float(z["seconds"]))
             except (OSError, ValueError, KeyError):
                 pass  # damaged: read them again
-        if not self.source.is_file():
-            raise errors.source_missing(str(self.source), self.video_id)
-        looks = read_looks(self.source, self.t[self.key & ~self.hidden])
+        looks = read_looks(self._video(), self.t[self.key & ~self.hidden])
         self.root.mkdir(parents=True, exist_ok=True)
         _save_arrays(f, t=looks.t, thumbs=looks.thumbs, seconds=np.array(looks.elapsed_s))
         return looks
@@ -290,11 +340,12 @@ def _load(root: Path, video: str) -> VideoIndex | None:
         with np.load(arrays_path) as z:
             t, nov, sp = z["t"], z["novelty"], z["spatial"]
             key, hidden = z["key"], z["hidden"]
+            size = z["bytes"] if "bytes" in z.files else None
     except (OSError, ValueError, KeyError):
         return None  # damaged or partial: rebuild
     tr = meta.get("transcript")
     transcript = Transcript.from_json(tr) if tr else None
-    return VideoIndex(video, root, meta, t, nov, sp, key, hidden, transcript)
+    return VideoIndex(video, root, meta, t, nov, sp, key, hidden, transcript, size)
 
 
 def _save_arrays(path: Path, **arrays: npt.NDArray[Any]) -> None:
@@ -310,14 +361,8 @@ def _save_arrays(path: Path, **arrays: npt.NDArray[Any]) -> None:
 
 def _save(ix: VideoIndex) -> None:
     ix.root.mkdir(parents=True, exist_ok=True)
-    _save_arrays(
-        ix.root / "signals.npz",
-        t=ix.t,
-        novelty=ix.novelty,
-        spatial=ix.spatial,
-        key=ix.key,
-        hidden=ix.hidden,
-    )
+    arrays = {k: getattr(ix, k) for k in ("t", "novelty", "spatial", "key", "hidden", "bytes")}
+    _save_arrays(ix.root / "signals.npz", **{k: v for k, v in arrays.items() if v is not None})
     _write_atomic(ix.root / "index.json", (json.dumps(ix.meta, indent=1) + "\n").encode())
 
 
@@ -451,6 +496,7 @@ def index_video(
         a.packets.key.astype(bool),
         a.packets.hidden.astype(bool),
         None,
+        a.packets.size.astype(np.float64),
     )
     _set_transcript(ix, a.transcript if a.transcript is not None or kept is None else kept)
     meta["timings_s"]["index"] = round(time.perf_counter() - start, 4)
