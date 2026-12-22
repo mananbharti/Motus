@@ -52,6 +52,7 @@ from PIL import Image
 from bench import costs, prep, prompt, speech
 from bench.methods import (
     DEFAULT_SIDE,
+    MATCHED,
     SPEECH,
     WOVEN,
     ClaudeRealVideo,
@@ -264,9 +265,10 @@ def _items(
             lines: list[Line] = []
             try:
                 if args.subtitles == "budgeted":
-                    if isinstance(method, WithSpeech) and method.woven:
+                    if isinstance(method, WithSpeech) and method.kind != SPEECH:
+                        only = method.kind == MATCHED
                         plan, lines = speech.with_woven(
-                            method.inner, q, req, tr, count, method.share
+                            method.inner, q, req, tr, count, method.share, only
                         )
                         row["speech_chars"] = sum(len(x.words) for x in lines)
                     elif isinstance(method, WithSpeech):
@@ -345,8 +347,9 @@ def run(args: argparse.Namespace) -> Path:
         )
     if args.subtitles == "budgeted" and args.match != "tokens":
         raise SystemExit("--subtitles budgeted shares out a token cap: it needs --match tokens")
-    if any(m.endswith((SPEECH, WOVEN)) for m in args.methods) and args.subtitles != "budgeted":
-        raise SystemExit(f"methods ending in {SPEECH} or {WOVEN} need --subtitles budgeted")
+    spoken = [m for m in args.methods if m.endswith((SPEECH, WOVEN, MATCHED))]
+    if spoken and args.subtitles != "budgeted":
+        raise SystemExit(f"{', '.join(spoken)} need --subtitles budgeted")
     registry = methods(args.cache)
     unknown = [m for m in args.methods if m not in registry]
     if unknown:

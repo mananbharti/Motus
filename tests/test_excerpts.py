@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from motus.excerpts import Excerpt, Line, _spread, estimate_tokens, excerpts, weave
+from motus.excerpts import Excerpt, Line, _spread, estimate_tokens, excerpts, matching, weave
 from motus.transcript import Cue, Transcript, by_sentence
 
 FILLER = ["walk", "along", "river", "bank", "under", "grey", "sky", "today"]
@@ -83,6 +83,15 @@ def test_the_estimate_is_close_and_scripts_differ() -> None:
     line = "[35s] and then we walked along the river bank under a grey sky"
     assert 13 < estimate_tokens(line) < 20  # Qwen3-VL reads 17
     assert estimate_tokens("\uac00" * 13) == 10 and estimate_tokens("") == 0
+
+
+def test_only_what_matches() -> None:
+    rest = " ".join(FILLER[:5])
+    tr = talk({23: f"volcano dawn lava {rest}", 30: f"volcano lava {rest}", 35: f"dawn {rest}"})
+    got = matching(tr, "Was there lava from the volcano at dawn?", 1000, count=words)
+    assert [e.t0 for e in got] == [230.0, 300.0]  # "dawn" alone is less than half as good
+    assert [e.t0 for e in matching(tr, "volcano dawn", 10, count=words)] == [230.0]
+    assert matching(tr, "zebra", 1000, count=words) == []
 
 
 def test_speech_is_woven_in_between_the_frames() -> None:

@@ -117,6 +117,21 @@ def excerpts(
     return [shown(i) for i in sorted(taken)]
 
 
+def matching(
+    tr: Transcript,
+    query: str,
+    budget: int,
+    *,
+    least: float = 0.5,
+    count: Callable[[str], int] = estimate_tokens,
+) -> list[Excerpt]:
+    """Only the windows that match ``query`` at least ``least`` times as well as the best one,
+    in time order, best first until ``budget`` is spent; none when nothing matches."""
+    found = [e for e in excerpts(tr, query, budget, match=1.0, count=count) if e.score > 0]
+    best = max((e.score for e in found), default=0.0)
+    return [e for e in found if e.score >= least * best]
+
+
 @dataclass(frozen=True)
 class Line:
     """What is said between two frames."""

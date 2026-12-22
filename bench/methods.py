@@ -560,16 +560,18 @@ class Motus(Method):
 DEFAULT_LOOKS = 32  # frames asked for when a scout looks at a video ahead of time
 SPEECH = "+speech"
 WOVEN = "+woven"
+MATCHED = "+matched"
 
 
 class WithSpeech(Method):
     """Another method's frames, with part of the token cap spent on speech chosen for the
-    question: listed after the frames, or ``woven`` in between them. Only for ``--subtitles
-    budgeted``, where ``bench.speech`` carries it out."""
+    question. By ``kind``: listed after the frames, woven in between them, or woven and only
+    what matches the question, without the speech that ``excerpts`` adds from all over the
+    video. Only for ``--subtitles budgeted``, where ``bench.speech`` carries it out."""
 
-    def __init__(self, inner: Method, share: float = 0.4, woven: bool = False) -> None:
-        self.inner, self.share, self.woven = inner, share, woven
-        self.name = inner.name + (WOVEN if woven else SPEECH)
+    def __init__(self, inner: Method, kind: str = SPEECH, share: float = 0.4) -> None:
+        self.inner, self.kind, self.share = inner, kind, share
+        self.name = inner.name + kind
         self.cache = inner.cache
 
     def prepare(self, q: Question) -> None:
@@ -689,13 +691,13 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
         ),
     }
 
-    def spoken(make: Callable[[], Method], woven: bool) -> Method:
-        return WithSpeech(make(), woven=woven)
+    def spoken(make: Callable[[], Method], kind: str) -> Method:
+        return WithSpeech(make(), kind)
 
     return plain | {
-        name + suffix: partial(spoken, make, suffix == WOVEN)
+        name + kind: partial(spoken, make, kind)
         for name, make in plain.items()
-        for suffix in (SPEECH, WOVEN)
+        for kind in (SPEECH, WOVEN, MATCHED)
     }
 
 
