@@ -5,25 +5,42 @@ frames also gets more text, for free. Here both are paid for from the same cap. 
 gets the cues shown at its frames, as in "sampled", with as many frames as then still fit.
 ``<method>+speech`` picks its frames the same way but spends part of the cap on the windows of
 speech that match the question (``motus.excerpts``), so the two choices can be credited apart.
-``<method>+woven`` does the same and prints what is said between the frames, in order of time;
-``<method>+matched`` prints only what matches, and spends what that leaves on frames;
-``<method>+context`` adds what is said right before and after each match.
+The others print the speech between the frames, in order of time: ``+woven`` the same windows;
+``+matched`` only what matches, and spends what that leaves on frames; ``+context`` that with
+what is said right before and after; ``+said`` as ``+context``, and then windows from all over
+the video, as ``+woven``.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
+from typing import Any
 
 from bench import prompt
-from bench.methods import DEFAULT_SIDE, Method, Plan, Request
+from bench.methods import (
+    CONTEXT,
+    DEFAULT_SIDE,
+    MATCHED,
+    SAID,
+    WOVEN,
+    Method,
+    Plan,
+    Request,
+)
 from bench.tasks import Question
-from motus.excerpts import Line, excerpts, matching, weave
+from motus.excerpts import Line, excerpts, weave
 from motus.frames import fit
 from motus.probe import probe
 from motus.transcript import Transcript
 
 Count = Callable[[str], int]
+WOVEN_BY: dict[str, dict[str, Any]] = {  # kind -> how ``excerpts`` chooses the windows
+    WOVEN: {},
+    MATCHED: {"match": 1.0, "least": 0.5, "even": False},
+    CONTEXT: {"match": 1.0, "least": 0.5, "beside": 1, "even": False},
+    SAID: {"least": 0.5, "beside": 1},
+}
 
 
 def _smaller(q: Question, req: Request, cap: int) -> Request:
@@ -80,17 +97,15 @@ def with_woven(
     tr: Transcript | None,
     count: Count,
     share: float,
-    beside: int | None = None,
+    kind: str = SAID,
 ) -> tuple[Plan, list[Line]]:
     """As ``with_excerpts``, with the speech as lines to print between the frames. Frames cut it
     into more lines, each with its time, so what it costs is known only once they are chosen."""
     assert req.token_cap is not None
     chosen = []
-    if tr is not None and beside is not None:
+    if tr is not None:
         limit = int(share * req.token_cap)
-        chosen = matching(tr, _query(q), limit, beside=beside, count=count)
-    elif tr is not None:
-        chosen = excerpts(tr, _query(q), int(share * req.token_cap), count=count)
+        chosen = excerpts(tr, _query(q), limit, count=count, **WOVEN_BY[kind])
     spend = sum(count(prompt.said(Line(0, e.t0, e.text))) for e in chosen)
     while True:
         plan = method.plan(q, _smaller(q, req, req.token_cap - spend))

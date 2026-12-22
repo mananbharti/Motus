@@ -85,13 +85,18 @@ def excerpts(
     budget: int,
     *,
     match: float = 0.7,
+    least: float = 0.0,
+    beside: int = 0,
+    even: bool = True,
     count: Callable[[str], int] = estimate_tokens,
     size_s: float = 10.0,
 ) -> list[Excerpt]:
     """The windows to show, in time order, costing at most ``budget`` tokens by ``count``.
 
-    ``match`` is the most that goes to windows matching ``query``; what they leave over goes to
-    even coverage, and what coverage leaves over to further matches.
+    ``match`` is the most that goes to windows matching ``query``, best first: those at least
+    ``least`` times as good as the best one, each with the ``beside`` windows before and after
+    it, because the next sentence tells where a subject ends. What they leave over goes to
+    ``even`` coverage, and what coverage leaves over to further matches.
     """
     ws = _fine(tr, size_s, budget) if budget > 0 else []
     if not ws:
@@ -120,42 +125,13 @@ def excerpts(
             spent += cost[i]
 
     best = [int(i) for i in np.argsort(-scores, kind="stable") if scores[i] > 0]
-    buy(best, match * budget)
-    buy(_spread(len(ws)), budget)
-    buy(best, budget)
+    good = [i for i in best if scores[i] >= least * scores[best[0]]]
+    near = [0, *(x for d in range(1, beside + 1) for x in (-d, d))]
+    buy([i + x for i in good for x in near if 0 <= i + x < len(ws)], match * budget)
+    if even:
+        buy(_spread(len(ws)), budget)
+        buy(best, budget)
     return [shown(i) for i in sorted(taken)]
-
-
-def matching(
-    tr: Transcript,
-    query: str,
-    budget: int,
-    *,
-    least: float = 0.5,
-    beside: int = 1,
-    count: Callable[[str], int] = estimate_tokens,
-    size_s: float = 10.0,
-) -> list[Excerpt]:
-    """The windows that match ``query`` at least ``least`` times as well as the best one, best
-    first until ``budget`` is spent, each with the ``beside`` windows before and after it: the
-    next sentence tells where a subject ends. In time order; none when nothing matches."""
-    ws = _fine(tr, size_s, budget) if budget > 0 else []
-    scores = bm25([w.words for w in ws], tokens(query))
-    best = float(np.max(scores, initial=0.0))
-    taken: set[int] = set()
-    spent = 0
-    for i in np.argsort(-scores, kind="stable"):
-        if scores[i] <= 0 or scores[i] < least * best:
-            break
-        for j in sorted(range(i - beside, i + beside + 1), key=lambda j: abs(j - i)):
-            if j in taken or not 0 <= j < len(ws):
-                continue
-            cost = count(_excerpt(ws[j], scores[j]).line() + "\n")
-            if spent + cost > budget:
-                break
-            taken.add(int(j))
-            spent += cost
-    return [_excerpt(ws[i], scores[i]) for i in sorted(taken)]
 
 
 @dataclass(frozen=True)

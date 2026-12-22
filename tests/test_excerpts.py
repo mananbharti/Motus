@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
-from motus.excerpts import Excerpt, Line, _spread, estimate_tokens, excerpts, matching, weave
+from motus.excerpts import Excerpt, Line, _spread, estimate_tokens, excerpts, weave
 from motus.transcript import Cue, Transcript, by_sentence
 
 FILLER = ["walk", "along", "river", "bank", "under", "grey", "sky", "today"]
@@ -85,18 +87,23 @@ def test_the_estimate_is_close_and_scripts_differ() -> None:
     assert estimate_tokens("\uac00" * 13) == 10 and estimate_tokens("") == 0
 
 
-def test_only_what_matches() -> None:
+def test_only_what_matches_and_what_is_said_around_it() -> None:
     rest = " ".join(FILLER[:5])
     tr = talk({23: f"volcano dawn lava {rest}", 30: f"volcano lava {rest}", 35: f"dawn {rest}"})
     ask = "Was there lava from the volcano at dawn?"
-    got = matching(tr, ask, 1000, beside=0, count=words)
-    assert [e.t0 for e in got] == [230.0, 300.0]  # "dawn" alone is less than half as good
-    assert [e.t0 for e in matching(tr, "volcano dawn", 10, count=words)] == [230.0]
-    # by default with what is said right before and after, the best match first
-    around = [e.t0 for e in matching(tr, ask, 1000, count=words)]
-    assert around == [220.0, 230.0, 240.0, 290.0, 300.0, 310.0]
-    assert [e.t0 for e in matching(tr, ask, 28, count=words)] == [220.0, 230.0, 240.0]
-    assert matching(tr, "zebra", 1000, count=words) == []
+
+    def times(query: str, budget: int, **how: Any) -> list[float]:
+        return [e.t0 for e in excerpts(tr, query, budget, count=words, **how)]
+
+    only = {"match": 1.0, "least": 0.5, "even": False}
+    assert times(ask, 1000, **only) == [230.0, 300.0]  # "dawn" is less than half as good
+    assert times("volcano dawn", 10, **only) == [230.0]
+    assert times("zebra", 1000, **only) == []
+    around = {**only, "beside": 1}
+    assert times(ask, 1000, **around) == [220.0, 230.0, 240.0, 290.0, 300.0, 310.0]
+    assert times(ask, 28, **around) == [220.0, 230.0, 240.0]  # the best match first
+    more = times(ask, 150, least=0.5, beside=1)  # and then all over the video
+    assert set(times(ask, 1000, **around)) < set(more) and min(more) < 100 and max(more) > 340
 
 
 def test_speech_is_woven_in_between_the_frames() -> None:

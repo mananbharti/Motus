@@ -29,7 +29,7 @@ from mcp.server.mcpserver import Image, MCPServer
 from motus import __version__, errors
 from motus.allocator import AllocatorConfig
 from motus.branding import MCP_SERVER_NAME, PROJECT_NAME
-from motus.excerpts import Line, estimate_tokens, matching, weave
+from motus.excerpts import Line, estimate_tokens, excerpts, weave
 from motus.frames import fit
 from motus.index import (
     VideoIndex,
@@ -229,7 +229,8 @@ def _frames_payload(
     heard, said = None, []
     if speech and query and ix.transcript is not None:
         heard = replace(ix.transcript, cues=tuple(ix.transcript.between(t0, t1)))
-        said = matching(heard, query, int(SPEECH * (max_tokens or n * each)))
+        limit = int(SPEECH * (max_tokens or n * each))
+        said = excerpts(heard, query, limit, match=1.0, least=0.5, beside=1, even=False)
     while True:
         notes: list[str] = []
         alloc = ix.allocate(
