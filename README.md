@@ -46,6 +46,19 @@ Not on PyPI yet, so point the agent at this checkout:
 claude mcp add motus -- uv run --directory /path/to/Motus motus-mcp
 ```
 
+Hosts with a configuration file take the same command:
+
+```json
+{
+  "mcpServers": {
+    "motus": {
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/Motus", "motus-mcp"]
+    }
+  }
+}
+```
+
 | Tool | |
 |---|---|
 | `index_video` | analyse a file once (or a URL, when `yt-dlp` is installed); later calls reuse it |
