@@ -154,8 +154,9 @@ def test_runs_with_speech_are_kept_apart(
     said = []
     for i in range(30):
         said += [
-            row("talks", "scout-320+speech", 8, i, i % 3 > 0, subtitles="budgeted"),
-            row("talks", "uniform-320+speech", 8, i, False, subtitles="budgeted"),
+            row("talks", "scout-320+context", 8, i, i % 3 > 0, subtitles="budgeted"),
+            row("talks", "uniform-320+context", 8, i, False, subtitles="budgeted"),
+            row("talks", "uniform-320+speech", 8, i, i % 3 == 1, subtitles="budgeted"),
             row("talks", "uniform-320", 8, i, False, subtitles="budgeted"),
         ]
     (tmp_path / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows() + said))
@@ -164,9 +165,13 @@ def test_runs_with_speech_are_kept_apart(
     tex = tmp_path / "numbers.tex"
     report.main([str(tmp_path), "--tex", str(tex), "--prefix", "8b/", "--into", str(readme)])
     out = capsys.readouterr().out
-    assert "### 6. What is said" in out and "| +66.7 [+66.7, +66.7] | 20/0 |" in out
+    # even sampling does better with speech listed after the frames, so that is what counts
+    question = out[out.index("### 6. What is said") :]
+    assert "| uniform-320+speech | 8 |" in question and "| 10/0 |" in question
+    assert "| uniform-320+context | 8 |" not in question
+    assert "### Accuracy, % (+speech)" in out and "### Accuracy, % (+context)" in out
     written = tex.read_text()
-    assert r"n@8b/heard/acc/talks/scout-320+speech/8\endcsname{66.7}" in written
+    assert r"n@8b/heard/acc/talks/scout-320+context/8\endcsname{66.7}" in written
     assert r"n@8b/acc/screens/scout-320/8\endcsname{66.7}" in written
     page = readme.read_text()
     assert page.startswith("# T\n") and page.endswith("<!-- results:end -->\nrest\n")

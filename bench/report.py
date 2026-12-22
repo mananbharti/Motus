@@ -21,13 +21,15 @@ from typing import Any
 
 import numpy as np
 
-from bench.methods import SPEECH
+from bench.methods import CONTEXT, SPEECH
 from bench.score import cluster_ci, mcnemar, read
 
 Rows = dict[tuple[str, str, int], dict[str, dict[str, Any]]]  # (task, method, N) -> qid -> row
 
 OURS, EVEN, NO_LOOKS = "scout-320", "uniform-320", "motus-fast-320"
 TOOLS = ("videoctx-320", "claude-real-video-320")
+HEARD = CONTEXT  # how MOTUS prints speech; the others are judged by the better of
+LAYOUTS = (SPEECH, CONTEXT)  # these two, in question 6
 MARGIN = 0.03  # question 3: how much worse still counts as no price
 CURVES = (OURS, EVEN, "claude-real-video-320", "videoctx-320", NO_LOOKS)
 NAMES = {
@@ -215,13 +217,21 @@ def families(t: Rows) -> dict[str, list[Versus]]:
         found = [versus(t, task, a, b, n) for b in others for n in (8, 16)]
         return [v for v in found if v is not None]
 
-    heard = [f"{m}{SPEECH}" for m in (EVEN, *TOOLS)]
+    def heard(b: str, n: int) -> Versus | None:
+        """Against ``b`` with the layout of speech that does better for it on this very set."""
+        cells = {k: t[k] for x in LAYOUTS if t.get(k := ("talks", f"{b}{x}", n))}
+        if not cells:
+            return None
+        better = max(cells, key=lambda k: accuracy(cells[k])[0])
+        return versus(t, "talks", f"{OURS}{HEARD}", better[1], n)
+
+    said = [heard(b, n) for b in (EVEN, *TOOLS) for n in (8, 16)]
     return {
         "1. Brief events": all_of("screens", OURS, [EVEN]),
         "2. Published tools": all_of("screens", OURS, TOOLS),
         "4. What looking is worth": all_of("screens", OURS, [NO_LOOKS]),
         "5. The master doc's allocator (gate P2)": all_of("videomme", "motus", ["uniform"]),
-        "6. What is said": all_of("talks", f"{OURS}{SPEECH}", heard),
+        "6. What is said": [v for v in said if v is not None],
     }
 
 
@@ -306,7 +316,7 @@ def numbers(t: Rows) -> dict[str, str]:
                 if share is not None:
                     out[f"caught/{where}"] = f"{100 * share:.0f}"
     pairs = {(OURS, m) for _, m, _ in t} | {("motus", "uniform"), ("scout", "uniform")}
-    pairs |= {(f"{OURS}{SPEECH}", m) for _, m, _ in t} | {(f"{OURS}-asks", m) for _, m, _ in t}
+    pairs |= {(f"{OURS}{HEARD}", m) for _, m, _ in t} | {(f"{OURS}-asks", m) for _, m, _ in t}
     for task, n in sorted({(k, n) for k, _, n in t}):
         for a, b in sorted(pairs):
             v = versus(t, task, a, b, n) if a != b else None
@@ -443,7 +453,10 @@ def main(argv: list[str] | None = None) -> None:
     print("### Accuracy, %\n\n" + accuracies)
     if heard:
         print("## With matching speech, from the same tokens\n\n" + answers(heard))
-        print("### Accuracy, %\n\n" + markdown(*main_table(heard, speech=SPEECH)))
+        for layout in LAYOUTS:
+            head, body = main_table(heard, speech=layout)
+            if body:
+                print(f"### Accuracy, % ({layout})\n\n" + markdown(head, body))
         print("### Without it in the prompt, %\n\n" + markdown(*main_table(heard)))
     if timed:
         print("### Seconds before the first answer, median\n\n" + markdown(*times_table(timed)))
