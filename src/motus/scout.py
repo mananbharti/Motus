@@ -10,10 +10,11 @@ Decoding the whole video tells, and is what makes frame pickers slow. This goes 
    distance counts time as well as how much of the picture differs, and is stretched for
    moments that came with much data or that the question points at.
 
-With one unchanging picture this is even sampling. A notice that is up for two seconds is taken
-early, because nothing else looks like it. Looks are measured against what usually changes from
-one to the next: in a film every shot is new, so none is unusual, and time decides again. In any
-case no long stretch goes without a frame.
+With one unchanging picture this comes close to even sampling: for up to 64 frames no gap is longer
+than 1.75 even steps. A notice that is up for two seconds is taken early, because nothing else
+looks like it. Looks are measured against what usually changes from one to the next: in a film
+every shot is new, so none is unusual, and time decides again. In any case no long stretch goes
+without a frame.
 
 The first design, :mod:`motus.allocator`, goes by packet statistics alone.
 """

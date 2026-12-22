@@ -92,7 +92,11 @@ def test_difference_is_the_share_of_the_picture_that_changed() -> None:
     assert difference(ragged)[0, 1] == pytest.approx(100 * 18 * 32 / (27 * 50), abs=6)
 
 
-def test_with_one_unchanging_picture_it_is_even_sampling() -> None:
+def test_with_one_unchanging_picture_it_is_close_to_even_sampling() -> None:
+    t = np.linspace(0, 100, 641)
+    same = np.zeros((t.size, t.size))
+    for n in range(2, 65):
+        assert np.diff(t[spread(t, same, n, (0.0, 100.0))]).max() <= 1.75 * 100 / n
     t = np.arange(0.5, 100, 1.0)
     same = np.zeros((t.size, t.size))
     for n in (1, 2, 4, 8):

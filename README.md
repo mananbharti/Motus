@@ -96,7 +96,7 @@ extra adds speech recognition (`uv sync --extra asr`); its model downloads on fi
 5. **Say what is said.** Speech that matches the question is printed between the frames, where it
    belongs in time.
 
-With one unchanging picture this is even sampling. In a film, where every shot is new, looks
+With one unchanging picture this comes close to even sampling. In a film, where every shot is new, looks
 stop telling moments apart and time decides again.
 
 ## Codec support (measured)
