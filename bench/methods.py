@@ -6,14 +6,18 @@ sends every method's frames through the same decoder, resize, JPEG encoder and p
 is cached on disk together with the time it took, so its cost is measured once and reported
 with every question about that video.
 
-Baselines (master doc 6.1):
+Baselines (master doc 6.1), all at DEFAULT_SIDE on the longer side:
   uniform     N frames at the centres of N equal slices of the video
   fps1        1 frame per second (mid-second), thinned evenly to N
   keyframe    the codec's keyframes (I/IDR), thinned evenly to N or topped up in the widest gaps
   scene       FFmpeg's scene score, select='gt(scene,0.3)', the cut frames plus the first frame
   mpdecimate  FFmpeg's mpdecimate rule (drop near-duplicates of the last kept frame),
               reimplemented: the PyAV build has no mpdecimate filter
-All baselines send frames at DEFAULT_SIDE on the longer side.
+Published tools for agents, rebuilt from their source (``bench.external`` says what and why):
+  videoctx           its contact sheet: the middle of each detected shot, shots thinned evenly
+  claude-real-video  scene changes plus 1 frame/s, near-duplicates dropped, thinned evenly
+Every method sends the full budget: one whose own rule yields fewer frames is topped up in the
+widest gaps, and the row's notes say by how many.
 MOTUS: ``motus`` (motion vectors where the codec has them), ``motus-fast`` (packets only), and
 ablations that switch off audio, the transcript, the query or the resolution tiers.
 """
@@ -33,6 +37,7 @@ import av
 import av.filter
 import numpy as np
 
+from bench import external
 from bench.tasks import Question
 from motus.allocator import AllocatorConfig
 from motus.index import VideoIndex, index_video, video_id
@@ -41,7 +46,7 @@ from motus.probe import probe
 from motus.tokens import GridCost, fit_tokens
 
 DEFAULT_SIDE = 448  # MOTUS's middle tier
-SCAN_VERSION = 1  # bump to invalidate cached per-video scans
+SCAN_VERSION = 2  # bump to invalidate cached per-video scans
 
 
 @dataclass(frozen=True)
@@ -113,7 +118,11 @@ class Fps(Method):
 
 
 class Scanned(Method):
-    """A baseline whose per-video work is a scan, cached on disk with its measured time."""
+    """A baseline whose per-video work is a scan, cached on disk with its measured time.
+
+    Times are cached exactly: the frame shown at a cut's time is the first of the new shot, and
+    at any earlier time, however close, the last of the old one.
+    """
 
     def __init__(self, cache: Path) -> None:
         self.cache = cache / self.name
@@ -136,20 +145,29 @@ class Scanned(Method):
         body = {
             "version": SCAN_VERSION,
             "video": q.video,
-            "times": [round(t, 4) for t in times],
+            "times": times,
             "seconds": seconds,
             "duration": duration,
         }
         f.write_text(json.dumps(body) + "\n")
         return times, seconds, duration
 
+    def thin(self, times: list[float], n: int) -> list[float]:
+        """``n`` of the more than ``n`` candidate ``times``."""
+        return spread(times, n, times[-1])
+
     def plan(self, q: Question, req: Request) -> Plan:
         times, seconds, duration = self.scanned(q)
         start = time.perf_counter()
-        picked = spread(times, req.budget, duration)
-        notes = (f"{len(times)} candidates",)
+        notes = [f"{len(times)} candidates"]
+        if len(times) > req.budget:
+            picked = self.thin(times, req.budget)
+        else:
+            picked = spread(times, req.budget, duration)
+            if added := len(picked) - len(set(times)):
+                notes.append(f"{added} added in the widest gaps")
         frames = tuple((t, DEFAULT_SIDE) for t in picked)
-        return Plan(frames, seconds, time.perf_counter() - start, notes)
+        return Plan(frames, seconds, time.perf_counter() - start, tuple(notes))
 
 
 class Keyframes(Scanned):
@@ -256,6 +274,33 @@ class Mpdecimate(Scanned):
         return kept
 
 
+class Videoctx(Scanned):
+    """What videoctx shows for a whole video: its contact sheet, one frame per shot."""
+
+    name = "videoctx"
+
+    def scan(self, path: Path) -> list[float]:
+        return external.contact_sheet(path)
+
+    def thin(self, times: list[float], n: int) -> list[float]:
+        step = (len(times) - 1) / (n - 1) if n > 1 else 0.0
+        return [times[round(i * step)] for i in range(n)]
+
+
+class ClaudeRealVideo(Scanned):
+    """claude-real-video capped with its own ``--max-frames``. (One call to its MCP tool shows
+    the first frames in time order instead, up to 24, and leaves paging to the agent.)"""
+
+    name = "claude-real-video"
+
+    def scan(self, path: Path) -> list[float]:
+        return external.crv_frames(path)
+
+    def thin(self, times: list[float], n: int) -> list[float]:
+        step = len(times) / n
+        return [times[int(i * step)] for i in range(n)]
+
+
 class Motus(Method):
     """MOTUS through its own index, built once per video in a cache of its own per variant.
 
@@ -358,6 +403,8 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
         "keyframe": lambda: Keyframes(cache),
         "scene": lambda: Scene(cache),
         "mpdecimate": lambda: Mpdecimate(cache),
+        "videoctx": lambda: Videoctx(cache),
+        "claude-real-video": lambda: ClaudeRealVideo(cache),
         "motus": lambda: Motus("motus", cache),
         "motus-fast": lambda: Motus("motus-fast", cache, detail="fast"),
         "motus-noaudio": lambda: Motus("motus-noaudio", cache, audio=False),

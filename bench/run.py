@@ -10,11 +10,15 @@ estimates only, rows in plans.jsonl). Conditions:
                                  subtitles only when the prompt has them
   --match frames|tokens          every method gets N frames, or at most N x (tokens of one
                                  DEFAULT_SIDE frame) visual tokens (needs a calibrated backend)
+
+Times are comparable across methods: each video is read into the page cache before any method
+opens it, and the model answers warm-up requests before the first timed one.
 """
 
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import logging
 import os
@@ -31,9 +35,10 @@ from pathlib import Path
 from typing import Any
 
 import av
+from PIL import Image
 
 from bench import costs, prompt
-from bench.methods import DEFAULT_SIDE, Method, Motus, Plan, Request, methods
+from bench.methods import DEFAULT_SIDE, ClaudeRealVideo, Method, Motus, Plan, Request, methods
 from bench.tasks import Question, load
 from bench.vlm import BACKENDS, Client, Server, model_files
 from motus import __version__
@@ -81,6 +86,14 @@ def _cpu() -> str:
     return platform.processor()
 
 
+def _ffmpeg_cli() -> str | None:
+    try:
+        out = subprocess.run(["ffmpeg", "-version"], capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return out.stdout.partition("\n")[0]
+
+
 def _done(path: Path) -> set[tuple[Any, ...]]:
     if not path.is_file():
         return set()
@@ -107,6 +120,35 @@ def _backend(args: argparse.Namespace, out: Path, meta: dict[str, Any]) -> Itera
             meta["server_devices"] = server.devices
             (out / "run.json").write_text(json.dumps(meta, indent=1) + "\n")
             yield Client(server.url)
+
+
+def _warm_up(client: Client, frames: int) -> list[float]:
+    """Send untimed requests shaped like the run's until they stop getting faster; the seconds
+    each took. A GPU build compiles and allocates the first time it sees a kind of request, and
+    that cost belongs to no method."""
+    parts: list[Any] = []
+    for i, side in enumerate([DEFAULT_SIDE] * frames + [224, 896]):
+        buf = io.BytesIO()
+        Image.new("RGB", (side, side * 9 // 16), (i % 256, 128, 64)).save(buf, "JPEG")
+        parts += [
+            prompt.text_part(prompt.caption(float(i))),
+            prompt.image_part(buf.getvalue()),
+        ]
+    parts.append(prompt.text_part("Describe the video in one word."))
+    took: list[float] = []
+    while len(took) < 6:
+        took.append(round(client.chat(parts, max_tokens=2).wall_s, 3))
+        if len(took) > 1 and took[-1] > 0.8 * took[-2]:
+            break
+    log.info("model warm-up: %s s", took)
+    return took
+
+
+def _read_through(path: Path) -> None:
+    """Bring a file into the page cache, so no method pays for the disk on others' behalf."""
+    with path.open("rb", buffering=0) as f:
+        while f.read(1 << 22):
+            pass
 
 
 class Frames:
@@ -188,6 +230,9 @@ def run(args: argparse.Namespace) -> Path:
         raise SystemExit(f"unknown methods {unknown}; known: {sorted(registry)}")
     chosen: list[Method] = [registry[m]() for m in args.methods]
     _check_asr(chosen, args.models)
+    ffmpeg_cli = _ffmpeg_cli()
+    if ffmpeg_cli is None and any(isinstance(m, ClaudeRealVideo) for m in chosen):
+        raise SystemExit("claude-real-video needs the ffmpeg command on PATH")
     meta = {
         "args": {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
         "questions": len(qs),
@@ -199,6 +244,7 @@ def run(args: argparse.Namespace) -> Path:
         "python": sys.version.split()[0],
         "pyav": av.__version__,
         "ffmpeg": {k: ".".join(map(str, v)) for k, v in av.library_versions.items()},
+        "ffmpeg_cli": ffmpeg_cli,
         "cpu": _cpu(),
         "gpu": _gpu(),
         "token_cost": asdict(model) if model else None,
@@ -220,70 +266,76 @@ def run(args: argparse.Namespace) -> Path:
     score: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     with _backend(args, out, meta) as client, rows_path.open("a") as sink:
         for q in qs:
+            keys = [
+                (m, (q.qid, m.name, b, args.match, args.subtitles))
+                for m in chosen
+                for b in args.budgets
+            ]
+            todo = [(m, key) for m, key in keys if key not in done]
+            if not todo:
+                continue
             if q.path not in sizes:
+                _read_through(q.path)
                 v = probe(q.path).video
                 sizes = {q.path: (v.width, v.height)}
             w, h = sizes[q.path]
             tr = _transcript(q, transcripts) if args.subtitles != "none" else None
-            for method in chosen:
-                for budget in args.budgets:
-                    key = (q.qid, method.name, budget, args.match, args.subtitles)
-                    if key in done:
-                        continue
-                    cap = None
-                    if args.match == "tokens" and model is not None:
-                        cap = budget * model.tokens(*fit(w, h, DEFAULT_SIDE))
-                    req = Request(budget, args.subtitles != "none", cap, model)
-                    row: dict[str, Any] = dict(zip(KEY, key, strict=True))
-                    row |= {
-                        "task": q.task,
-                        "split": args.split,
-                        "video": q.video,
-                        "gold": q.answer,
-                        "meta": q.meta,
-                    }
-                    try:
-                        plan = method.plan(q, req)
-                        shots, extract_s = frames.get(q.path, plan)
-                    except Exception as e:  # a method failing on a video is a result, not a crash
-                        log.exception("%s failed on %s", method.name, q.video)
-                        row |= {"error": f"{type(e).__name__}: {e}", "correct": False}
-                        sink.write(json.dumps(row) + "\n")
-                        sink.flush()
-                        continue
-                    row |= {
-                        "frames": [[round(t, 3), side] for t, side in plan.frames],
-                        "sizes": [list(s) for _, _, s in shots],
-                        "visual_tokens": sum(model.tokens(*s) for _, _, s in shots)
-                        if model
-                        else None,
-                        "token_cap": cap,
-                        "prep_s": round(plan.prep_s, 4),
-                        "select_s": round(plan.select_s, 4),
-                        "extract_s": round(extract_s, 4),
-                        "notes": list(plan.notes),
-                    }
-                    if client is not None:
-                        times = [t for t, _, _ in shots]
-                        subs = prompt.subtitle_text(tr, times, args.subtitles)
-                        content = prompt.build(q, [(t, jpeg) for t, jpeg, _ in shots], subs)
-                        reply = client.chat(content, max_tokens=args.max_tokens)
-                        pred = prompt.parse_answer(reply.text, q.options)
-                        row |= {
-                            "reply": reply.text,
-                            "pred": pred,
-                            "correct": pred == q.answer,
-                            "prompt_tokens": reply.prompt_tokens,
-                            "completion_tokens": reply.completion_tokens,
-                            "prompt_ms": reply.prompt_ms,
-                            "predicted_ms": reply.predicted_ms,
-                            "vlm_s": round(reply.wall_s, 4),
-                        }
-                        s = score[f"{method.name}@{budget}"]
-                        s[0] += int(row["correct"])
-                        s[1] += 1
+            for method, key in todo:
+                budget = key[2]
+                cap = None
+                if args.match == "tokens" and model is not None:
+                    cap = budget * model.tokens(*fit(w, h, DEFAULT_SIDE))
+                req = Request(budget, args.subtitles != "none", cap, model)
+                row: dict[str, Any] = dict(zip(KEY, key, strict=True))
+                row |= {
+                    "task": q.task,
+                    "split": args.split,
+                    "video": q.video,
+                    "gold": q.answer,
+                    "meta": q.meta,
+                }
+                try:
+                    plan = method.plan(q, req)
+                    shots, extract_s = frames.get(q.path, plan)
+                except Exception as e:  # a method failing on a video is a result, not a crash
+                    log.exception("%s failed on %s", method.name, q.video)
+                    row |= {"error": f"{type(e).__name__}: {e}", "correct": False}
                     sink.write(json.dumps(row) + "\n")
                     sink.flush()
+                    continue
+                row |= {
+                    "frames": [[round(t, 3), side] for t, side in plan.frames],
+                    "sizes": [list(s) for _, _, s in shots],
+                    "visual_tokens": sum(model.tokens(*s) for _, _, s in shots) if model else None,
+                    "token_cap": cap,
+                    "prep_s": round(plan.prep_s, 4),
+                    "select_s": round(plan.select_s, 4),
+                    "extract_s": round(extract_s, 4),
+                    "notes": list(plan.notes),
+                }
+                if client is not None:
+                    if "warm_up_s" not in meta:
+                        meta["warm_up_s"] = _warm_up(client, max(args.budgets))
+                    times = [t for t, _, _ in shots]
+                    subs = prompt.subtitle_text(tr, times, args.subtitles)
+                    content = prompt.build(q, [(t, jpeg) for t, jpeg, _ in shots], subs)
+                    reply = client.chat(content, max_tokens=args.max_tokens)
+                    pred = prompt.parse_answer(reply.text, q.options)
+                    row |= {
+                        "reply": reply.text,
+                        "pred": pred,
+                        "correct": pred == q.answer,
+                        "prompt_tokens": reply.prompt_tokens,
+                        "completion_tokens": reply.completion_tokens,
+                        "prompt_ms": reply.prompt_ms,
+                        "predicted_ms": reply.predicted_ms,
+                        "vlm_s": round(reply.wall_s, 4),
+                    }
+                    s = score[f"{method.name}@{budget}"]
+                    s[0] += int(row["correct"])
+                    s[1] += 1
+                sink.write(json.dumps(row) + "\n")
+                sink.flush()
             if client is not None:
                 log.info(
                     "%s  %s",

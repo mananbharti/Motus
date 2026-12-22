@@ -30,10 +30,10 @@ project. The name is a working name and may change.
 | Transcripts from subtitles: a given file, a sidecar (`name.srt`, `name.en.vtt`), or an embedded text stream | working, tested (SubRip, WebVTT, YouTube rolling captions, MKV); MP4 `mov_text` is read the same way but untested |
 | Semantic change points (lexical TextTiling) and query relevance (BM25) on the transcript | working, tested on synthetic transcripts; not yet evaluated on real speech |
 | Fusion: audio and semantic boundaries with the doc's audio-boundary bonus; query reweighting | working, tested end to end on synthetic clips; not yet evaluated on any benchmark |
-| Speech recognition for videos without subtitles: faster-whisper on CPU (int8), Silero VAD, cues tightened to word timestamps, on the same clock as the frames; kept across re-indexing, replaced by subtitles found later; a missing or failing recogniser is recorded, never fatal | written; tested against a stand-in for faster-whisper (call arguments, timing, caching, failures); not yet run with the real model, whose packages and weights are downloading |
+| Speech recognition for videos without subtitles: faster-whisper on CPU (int8), Silero VAD, cues tightened to word timestamps, on the same clock as the frames; kept across re-indexing, replaced by subtitles found later; a missing or failing recogniser is recorded, never fatal | working; tested against a stand-in (call arguments, timing, caching, failures) and with the real `base` model. First minute of 8 dev videos: on the 5 with clear English speech it found 84 to 99% of the subtitle file's words, in 1.8 to 3.1 s per minute of audio; it missed speech under loud music (5% on one sports clip); the other two are mostly music and a Russian vlog |
 | Index and cache: content-addressed, reused across renames, rebuilt on format change | working, tested |
 | MCP server: the doc's 7 tools plus `delete_index`, structured errors, inline or saved frames | working; contract-tested in memory and over stdio |
-| Benchmark harness: Video-MME and EgoSchema loaders; uniform, 1 fps, keyframe, FFmpeg scene-score and mpdecimate baselines; MOTUS variants and ablations; llama.cpp server backend; resumable runner; cluster-bootstrap CIs and McNemar tests | working; tested against a stand-in server; no VLM has been run yet (model still downloading) |
+| Benchmark harness: Video-MME and EgoSchema loaders; uniform, 1 fps, keyframe, FFmpeg scene-score and mpdecimate baselines; the frame pickers of videoctx and claude-real-video; MOTUS variants and ablations; llama.cpp server backend; resumable runner; cluster-bootstrap CIs and McNemar tests | working; tested against a stand-in server, and the real Qwen3-VL-2B answers on the GPU (its token cost per image is measured exactly); no accuracy results yet |
 
 ## Codec support (measured)
 
@@ -125,7 +125,8 @@ uv run python -m bench.data fetch                 # staged downloads: models, AS
 uv pip install --offline --no-index --find-links models/wheels faster-whisper  # ASR, once fetched
 uv run python -m bench.costs --backend qwen3vl-2b  # measure the model's tokens per image
 uv run python -m bench.run --task videomme --split dev --backend qwen3vl-2b \
-    --methods uniform,fps1,keyframe,scene,mpdecimate,motus,motus-fast --budgets 8,16,32,64
+    --methods uniform,fps1,keyframe,scene,mpdecimate,videoctx,claude-real-video,motus,motus-fast \
+    --budgets 8,16
 uv run python -m bench.score bench/results/videomme-dev-qwen3vl-2b-none-frames
 ```
 
@@ -133,9 +134,23 @@ uv run python -m bench.score bench/results/videomme-dev-qwen3vl-2b-none-frames
 "sampled" mode), and only then may selectors read subtitles. `--match tokens` gives every method
 the visual tokens of N frames at 448 px instead of N frames; MOTUS variants fit their tiers to
 that cap, lowering the least important frames when over it and raising the most important when
-under it. `--plan-only` measures selection
-without a VLM. The `mpdecimate` baseline reimplements FFmpeg's rule in NumPy, because PyAV's
-FFmpeg build lacks the filter, so its timing is not FFmpeg's.
+under it. `--plan-only` measures selection without a VLM. The `mpdecimate` baseline
+reimplements FFmpeg's rule in NumPy, because PyAV's FFmpeg build lacks the filter, so its timing
+is not FFmpeg's.
+
+Two published tools for agents are baselines too, rebuilt from their source at a pinned commit
+(`bench/external.py`). Only their choice of frames is compared, not their prompts, image sizes
+or agent loops:
+
+- `videoctx`: its contact sheet, the middle frame of each shot, shots thinned evenly. The shot
+  detector follows PySceneDetect 0.7.4; its colour conversion and resize agree with independent
+  implementations to a rounding step, and its cuts are tested on synthetic clips. Not yet
+  compared with the real library.
+- `claude-real-video`: the frames it keeps, capped with its own `--max-frames` rule. It runs the
+  tool's exact `ffmpeg` command (so it needs `ffmpeg` on PATH); on 18 dev videos the duplicate
+  filter kept the same 4,256 of 5,299 candidates as the tool's own code. One call to its MCP tool
+  shows the *first* frames it kept instead (12 by default) and leaves paging to the agent; that
+  is not benchmarked, because in a single-call test it would be a straw man.
 
 ## Research positioning
 

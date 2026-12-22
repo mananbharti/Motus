@@ -328,6 +328,8 @@ def test_run_end_to_end(
     assert not any("<font" in t for t in texts)  # markup stripped
     meta = json.loads((out / "run.json").read_text())
     assert meta["missing_videos"] == ["absent"] and meta["questions"] == 2
+    assert len(meta["warm_up_s"]) >= 2  # answered before the first timed question
+    assert len(FakeVLM.seen) == len(rows) + len(meta["warm_up_s"])
 
     calls = len(FakeVLM.seen)
     go("--subtitles", "sampled")  # resume: nothing left to do
