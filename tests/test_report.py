@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from bench import report
+from bench import missed, report
+from tests.synth import CUTS_S
 
 
 def row(task: str, method: str, budget: int, i: int, right: bool, **more: Any) -> dict[str, Any]:
@@ -197,3 +199,21 @@ def test_runs_with_speech_are_kept_apart(
     readme.write_text("# nowhere\n")
     with pytest.raises(SystemExit, match="no place"):
         report.main([str(tmp_path), "--into", str(readme)])
+
+
+def test_missed_events_were_looked_at_or_not(clip: Callable[[str], Path]) -> None:
+    def asked(i: int, kind: str, t0: float, t1: float, *frames: float) -> dict[str, Any]:
+        meta = {"t0": str(t0), "t1": str(t1), "kind": kind}
+        shown = [[t, 320] for t in frames]
+        return row("screens", "scout-320", 8, i, False, video="v", frames=shown, meta=meta)
+
+    cut = CUTS_S[1]  # a keyframe or a burst shows what comes after it, so it is looked at
+    given = [
+        asked(0, "slides", cut, cut + 1, 0.5, cut + 0.5),
+        asked(1, "slides", cut, cut + 1, 0.5, 2.0),
+        asked(2, "editor", 0.3, 0.35, 1.0, 2.0),
+    ]
+    got = missed.fates(given, {"v": clip("h264_mp4")})
+    assert got[8, "slides"] == {missed.SHOWN: 1, missed.PASSED: 1}
+    assert got[8, "editor"] == {missed.UNSEEN: 1}
+    assert got[8, "all"] == {missed.SHOWN: 1, missed.PASSED: 1, missed.UNSEEN: 1}

@@ -1,0 +1,16 @@
+# Changelog
+
+## 0.1.0 (not released yet)
+
+First version.
+
+- MCP server over stdio with eight tools: index a video, read its overview, get frames for a
+  question, a range or a token budget, ask again without repeats, read and search the transcript.
+- Command line: `motus frames`, `index`, `overview`, `probe`, `tier0`, `tier1`.
+- Frame picker that shortlists by packet size, looks at thumbnails of the shortlist, and spreads
+  frames over time and appearance. The first design, an allocator on codec statistics alone, stays
+  available as `--picker segments`.
+- Speech that matches the question is printed between the frames it was said at.
+- Token budgets in the target model's own prices, from published rules or from measurement.
+- Benchmark on Video-MME, EgoSchema and synthetic recordings with even sampling, FFmpeg recipes
+  and the frame pickers of two published tools, at equal tokens.
