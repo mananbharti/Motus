@@ -39,7 +39,7 @@ import time
 from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from queue import Queue
@@ -144,7 +144,10 @@ def _backend(args: argparse.Namespace, out: Path, meta: dict[str, Any]) -> Itera
             raise SystemExit(f"no healthy server at {args.server_url}")
         yield client
     else:
-        with Server(BACKENDS[args.backend], args.models, out / "server.log") as server:
+        backend = BACKENDS[args.backend]
+        if args.ctx:
+            backend = replace(backend, ctx=args.ctx)
+        with Server(backend, args.models, out / "server.log") as server:
             log.info("llama-server devices: %s", server.devices or "CPU only")
             meta["server_devices"] = server.devices
             (out / "run.json").write_text(json.dumps(meta, indent=1) + "\n")
@@ -450,6 +453,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     p.add_argument("--videos", type=int, help="only the first N videos (by id) on disk")
     p.add_argument("--plan-only", action="store_true", help="selection and extraction only, no VLM")
+    p.add_argument("--ctx", type=int, help="reserve room for fewer tokens than usual on the GPU")
     p.add_argument(
         "--server-url", help="use a running OpenAI-compatible server instead of starting one"
     )
