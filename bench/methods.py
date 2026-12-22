@@ -96,6 +96,9 @@ def _duration(path: Path) -> float:
     return float(info.video.duration_s or info.duration_s)
 
 
+AGAIN = "-again"
+
+
 class Method:
     name = "method"
     cache: Path | None = None  # where its one-off work per video is kept, if it has any
@@ -122,6 +125,53 @@ class Uniform(Method):
             n = max(1, req.token_cap // each)
         times = [(k + 0.5) * d / n for k in range(n)]
         return Plan(tuple((t, self.side) for t in times), 0.0, time.perf_counter() - start)
+
+
+FIRST = 4  # the budget that asking again starts from
+
+
+def halvings(budget: int) -> list[int]:
+    """The budgets up to this one that asking again goes through: 4, 8, 16 for 16."""
+    out = [budget]
+    while out[0] > FIRST:
+        out.insert(0, out[0] // 2)
+    return out
+
+
+def widest_gaps(times: list[float], n: int, duration: float) -> list[float]:
+    """``times`` and ``n`` more, each in the middle of the widest gap there is. The stretches
+    before the first and after the last frame count double, as in even sampling."""
+    out = sorted(times)
+    for _ in range(n):
+        inner = [(b - a, (a + b) / 2) for a, b in itertools.pairwise(out)]
+        first, last = out[0], duration - out[-1]
+        ends = [(2 * first, first / 3), (2 * last, duration - last / 3)]
+        _, t = max([*inner, *ends], key=lambda gap: round(gap[0], 6))  # of equal ones, the first
+        out = sorted([*out, t])
+    return out
+
+
+class UniformAgain(Uniform):
+    """Even sampling for a model that asks again: the frames it has, and others between them."""
+
+    def __init__(self, side: int) -> None:
+        super().__init__(side)
+        self.name += AGAIN
+
+    def plan(self, q: Question, req: Request) -> Plan:
+        start = time.perf_counter()
+        first, *more = halvings(req.budget)
+
+        def at(budget: int) -> Request:
+            cap = None if req.token_cap is None else req.token_cap * budget // req.budget
+            return replace(req, budget=budget, token_cap=cap)
+
+        times = [t for t, _ in super().plan(q, at(first)).frames]
+        for budget in more:
+            n = len(super().plan(q, at(budget)).frames)
+            times = widest_gaps(times, n - len(times), _duration(q.path))
+        frames = tuple((t, self.side) for t in times)
+        return Plan(frames, 0.0, time.perf_counter() - start)
 
 
 class Sized(Method):
@@ -394,6 +444,7 @@ class Motus(Method):
         larger: float = 0.0,
         scout: Scout | None = None,
         side: int | None = None,
+        again: bool = False,
     ) -> None:
         self.name = name
         folder = f"motus-{detail}" + (f"-asr-{Path(asr).name}" if asr else "")
@@ -406,6 +457,7 @@ class Motus(Method):
         self.larger = larger  # share of a token budget kept to enlarge the most detailed frames
         self.scout = scout
         self.side = side  # every frame has this size, instead of the allocator's tiers
+        self.again = again  # ask for half as many frames first, then for others (``halvings``)
         self._index: dict[Path, VideoIndex] = {}
 
     def prepare(self, q: Question) -> None:
@@ -479,25 +531,30 @@ class Motus(Method):
     ) -> Plan:
         """Frames of one size, as many as the budget holds. A scout's thumbnails count as
         preparation: they are kept, and other questions about the video look at the same ones."""
-        n = req.budget
-        if side != DEFAULT_SIDE and req.token_cap is not None and req.model is not None:
-            n = max(1, req.token_cap // req.model.tokens(*fit(*ix.size, side)))
         if self.scout is not None:
             ix.thumbnails(np.zeros(0, dtype=np.int64))  # what earlier sessions looked at
         looked, start = ix.thumbs_s, time.perf_counter()
         notes: list[str] = []
-        alloc = ix.allocate(
-            n,
-            query=query,
-            use_audio=self.audio,
-            use_transcript=use_text,
-            config=replace(self.config, tiers=(side, side, side)),
-            scout=self.scout,
-            notes=notes,
-        )
+        times: list[float] = []
+        for budget in halvings(req.budget) if self.again else [req.budget]:
+            n = budget
+            if side != DEFAULT_SIDE and req.token_cap is not None and req.model is not None:
+                cap = req.token_cap * budget // req.budget
+                n = max(1, cap // req.model.tokens(*fit(*ix.size, side)))
+            alloc = ix.allocate(
+                n - len(times),
+                query=query,
+                use_audio=self.audio,
+                use_transcript=use_text,
+                config=replace(self.config, tiers=(side, side, side)),
+                scout=self.scout,
+                seen=times,
+                notes=notes,
+            )
+            times = sorted([*times, *(f.t for f in alloc.frames)])
         took = time.perf_counter() - start - (ix.thumbs_s - looked)
         prep = float(ix.meta["timings_s"].get("index", 0.0)) + ix.thumbs_s
-        return Plan(tuple((f.t, side) for f in alloc.frames), prep, took, tuple(notes))
+        return Plan(tuple((t, side) for t in times), prep, took, tuple(notes))
 
 
 DEFAULT_LOOKS = 32  # frames asked for when a scout looks at a video ahead of time
@@ -550,7 +607,8 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
     and thumbnails of those moments decide.
 
     ``<method>-<side>`` sends frames of another size, as many as the tokens buy, so that every
-    method can be compared at the same size.
+    method can be compared at the same size. ``-again`` keeps the frames of half the budget, and
+    of half of that, and adds others: what a model has been shown that asked again until then.
 
     ``<any of them>+speech`` spends part of the token cap on speech that matches the question
     (:class:`WithSpeech`).
@@ -574,6 +632,7 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
     plain: dict[str, Callable[[], Method]] = {
         "uniform": Uniform,
         **{f"uniform-{side}": partial(Uniform, side) for side in (160, 224, 320, 640, 896)},
+        "uniform-320-again": partial(UniformAgain, 320),
         "oracle": Oracle,
         **{f"oracle-{side}": partial(Oracle, side) for side in (224, 320, 640, 896)},
         **published,
@@ -620,6 +679,9 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
         ),
         "scout": lambda: Motus("scout", cache, detail="fast", scout=Scout(), side=DEFAULT_SIDE),
         **{f"scout-{side}": partial(scouting, side) for side in (224, 320, 640)},
+        "scout-320-again": lambda: Motus(
+            "scout-320-again", cache, detail="fast", scout=Scout(), side=320, again=True
+        ),
         "shares-asr": lambda: Motus(
             "shares-asr", cache, detail="fast", shares=Shares(), asr=ASR_MODEL
         ),

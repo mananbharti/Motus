@@ -3,6 +3,7 @@ against a stand-in OpenAI-compatible server (the CI smoke test for bench.run).""
 
 from __future__ import annotations
 
+import itertools
 import json
 import math
 import operator
@@ -31,8 +32,10 @@ from bench.methods import (
     Uniform,
     WithSpeech,
     check_asr,
+    halvings,
     methods,
     spread,
+    widest_gaps,
 )
 from bench.tasks import Question, load
 from bench.vlm import Client
@@ -509,6 +512,33 @@ def test_a_scout_looks_while_it_prepares(clip: Clip, tmp_path: Path) -> None:
     ix = scout.index(q)
     assert plan.prep_s == pytest.approx(ix.meta["timings_s"]["index"] + ix.thumbs_s)
     assert ix.thumbs_s > 0
+
+
+@pytest.mark.parametrize("name", ["scout-320", "uniform-320"])
+def test_asking_again_keeps_the_frames_and_adds_others(
+    clip: Clip, tmp_path: Path, name: str
+) -> None:
+    q, make = question(clip("h264_mp4")), methods(tmp_path)
+    cost = GridCost("m", cell=32, min_tokens=1, max_tokens=4096, extra=2)
+    each = cost.tokens(320, 180)
+
+    def times(method: str, budget: int) -> list[float]:
+        plan = make[method]().plan(q, Request(budget, False, budget * each, cost))
+        assert {side for _, side in plan.frames} == {320}
+        return [t for t, _ in plan.frames]
+
+    first, second, third = (times(f"{name}-again", n) for n in (4, 8, 16))
+    assert [len(first), len(second), len(third)] == [4, 8, 16]
+    assert first == times(name, 4)  # nothing to add to yet
+    assert set(first) < set(second) < set(third) and third == sorted(third)
+    assert max(b - a for a, b in itertools.pairwise(third)) < 8.0 / 16 * 3
+
+
+def test_even_sampling_refines_where_the_gaps_are_widest() -> None:
+    assert halvings(4) == [4] and halvings(32) == [4, 8, 16, 32]
+    assert widest_gaps([1.0, 3.0, 5.0, 7.0], 3, 8.0) == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]
+    ends = widest_gaps([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0], 2, 8.0)
+    assert ends == pytest.approx([1 / 3, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8 - 1 / 3])
 
 
 def test_belief_in_each_option_comes_from_the_first_token() -> None:
