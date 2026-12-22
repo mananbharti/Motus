@@ -60,3 +60,38 @@ secondary and labelled so.
 - A second model, Qwen3-VL-8B, on the comparisons of questions 1 to 3, as time allows.
 - Speech: Video-MME with subtitles, matching speech paid for from the same tokens.
 - Time: preparation, selection and extraction per video, on an idle machine with an empty cache.
+
+## Added on 22 December 2026, in the evening
+
+Written before any test question had been answered, and before the recordings of the talks test
+split existed. The questions above stand as they were.
+
+**What changed after the freeze.** Only what MOTUS does when it has a transcript. It now looks
+for frames around the stretches of speech that match the question best, up to four, and trusts a
+match three times as much. The reason was a gap found on the development half of a new synthetic
+set, talks (`bench/talks.py`): numbered pages, and only the voice says what each is about. The
+values were chosen on 32 of its questions. Without a transcript nothing changed: 1,472 of 1,472
+choices of frames on 184 development videos are the same as at the freeze. Questions 1 to 5 use
+no transcript.
+
+6. **What is said.** On the test split of talks (24 **synthetic** recordings, 96 questions), is
+   `scout-320+speech` more accurate than `uniform-320+speech`, `videoctx-320+speech` and
+   `claude-real-video-320+speech`, at N = 8 and at N = 16? Every method may spend up to 40% of
+   its tokens on subtitles that match the question, picked in the same way. The tests are
+   corrected together, as above.
+
+Secondary, and labelled so:
+
+- **Asking again**, on the test split of screens. The model starts with the tokens of N = 8 and
+  gets as many again, up to N = 32, while its belief in its own answer is below 0.8; frames it
+  has seen are kept (`-again`, put together by `bench.report`). Reported: accuracy next to always
+  sending N = 32, and tokens per question, counted in full for every call and counted once per
+  frame. The rule and its values come from the development questions of screens. On those of
+  Video-MME asking again gained nothing, so it is not tested there.
+- **Speech on Video-MME**, on the 195 test videos with subtitles: `scout-320` and `uniform-320`,
+  each with and without `+speech`. On 120 development questions `scout-320+speech` was 7.5 points
+  behind `uniform-320+speech` at N = 8 [-15.8, 0.0] and 5.0 ahead at N = 16 [-0.8, +11.7].
+
+**A false start.** At 18:30 a second copy of the job queue was started by mistake. It began six
+runs on test splits; each stopped before its model was up, so no frame was chosen and no question
+answered. The three that got far enough to write a `run.json` left an entry there.
