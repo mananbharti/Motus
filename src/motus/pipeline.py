@@ -42,9 +42,9 @@ from motus.novelty import (
 from motus.packets import VideoPackets, read_tier0
 from motus.probe import MediaInfo, probe
 from motus.scout import SIDE as LOOK_SIDE
-from motus.scout import Look, Scout, allocate_scout
+from motus.scout import Look, Scout, allocate_scout, around
 from motus.shares import Shares, allocate_shares
-from motus.transcript import Transcript, load_transcript, relevance, semantic_shifts
+from motus.transcript import Transcript, load_transcript, relevance, search, semantic_shifts
 
 Detail = Literal["fast", "full"]
 F64 = npt.NDArray[np.float64]
@@ -214,6 +214,7 @@ def choose(
     if t1 is not None:
         eligible &= t <= t1
     weight = match = None
+    points = [c.t for c in change_points]
     if query:
         if transcript is None:
             if notes is not None:
@@ -221,6 +222,10 @@ def choose(
         else:
             match = relevance(transcript, query, t)
             weight = 1.0 + query_weight * match
+            if scout is not None and scout.spoken:
+                said = search(transcript, query, scout.spoken)
+                best = [m for m in said if m.score >= 0.6 * said[0].score]
+                points += [x for m in best for x in around(m.t0, m.t1)]
     if scout is not None:
         if size is None or look is None:
             raise ValueError("scouting needs packet sizes and a way to look at frames")
@@ -234,7 +239,7 @@ def choose(
             eligible=eligible,
             relevance=match,
             question=query,
-            points=[c.t for c in change_points],
+            points=points,
             source_long_side=source_long_side,
             spatial=spatial,
             config=config,

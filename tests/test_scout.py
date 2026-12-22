@@ -12,16 +12,19 @@ from PIL import Image, ImageDraw
 
 from motus.errors import MotusError
 from motus.index import index_video, load_index
+from motus.pipeline import choose
 from motus.scout import (
     SIDE,
     Scout,
     allocate_scout,
+    around,
     bursts,
     difference,
     shortlist,
     spread,
     stir,
 )
+from motus.transcript import Cue, Transcript
 
 FPS = 10
 T = np.arange(0, 120, 1 / FPS)
@@ -166,6 +169,40 @@ def test_a_notice_of_two_seconds_is_caught_by_four_frames() -> None:
     everything = allocate_scout(T[:7], np.zeros(7), size[:7], KEY[:7], 20, look)
     assert len(everything.frames) == 7
     assert allocate_scout(T, np.zeros(T.size), size, KEY, 0, look).frames == []
+
+
+def test_what_the_speech_points_at_is_looked_at() -> None:
+    assert around(30, 34) == [29, 31, 33, 35]
+    assert around(0.5, 1)[0] == 0  # nothing before the start
+    lines = [f"{i} the weather was mild and nothing much happened" for i in range(24)]
+    lines[13] = "now the old harbour with its three cranes"  # 65 to 70 s
+    cues = tuple(Cue(5.0 * i, 5.0 * i + 5, x) for i, x in enumerate(lines))
+    said = Transcript(cues, "sidecar", "talk.srt")
+    looked: list[float] = []
+
+    def look(frames: np.ndarray) -> np.ndarray:
+        looked.extend(T[frames])
+        return np.full((frames.size, 36, 64, 3), 100, dtype=np.uint8)
+
+    def times(
+        scout: Scout, query: str | None = "What did they say about the old harbour?"
+    ) -> list[float]:
+        looked.clear()
+        one_key = np.arange(T.size) == 0
+        nothing, visible = np.zeros(T.size), np.zeros(T.size, dtype=bool)
+        got = choose(
+            T, nothing, 4, keyframe=one_key, hidden=visible, change_points=[], transcript=said,
+            source_long_side=640, query=query, scout=scout, size=sizes(), look=look,
+        )  # fmt: skip
+        return [f.t for f in got.frames]
+
+    during = lambda ts: [x for x in ts if 64 <= x <= 71]  # noqa: E731
+    assert during(times(Scout())) and len(during(looked)) >= 3
+    asked = list(looked)
+    times(Scout(spoken=0))
+    assert len(during(looked)) < len(during(asked))
+    assert not during(times(Scout(), query=None))
+    assert not during(times(Scout(), query="Who won the match?"))  # nobody talks about it
 
 
 @pytest.fixture(scope="module")

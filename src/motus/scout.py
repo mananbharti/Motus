@@ -58,11 +58,12 @@ class Scout:
     usual: float = 50.0  # or this percentile of the changes from one look to the next, if more
     gap: float = 2.5  # no stretch longer than this many even steps goes without a frame
     burst: float = 0.5  # moments right after a large burst that settled count for 1 + this
-    query: float = 1.0  # those whose speech matches the question for up to 1 + this
     place: float = 3.0  # those the question names ("at the end", "at 3:20") for 1 + this
+    query: float = 3.0  # and those whose speech matches the question for up to as much
+    spoken: int = 4  # stretches of speech looked at because they match the question best
 
     def __post_init__(self) -> None:
-        if self.keyframes < 1 or self.bursts < 0 or self.per_frame < 0:
+        if self.keyframes < 1 or min(self.bursts, self.per_frame, self.spoken) < 0:
             raise ValueError("a shortlist needs at least one keyframe and no negative counts")
         weights = min(self.burst, self.query, self.place)
         if min(self.window_s, self.apart_s, self.alike) <= 0 or weights < 0:
@@ -156,6 +157,13 @@ def shortlist(
     for place, step in positions(n, np.zeros(0)):  # something to take in every even step
         add(float(t[0]) + place * length, step * length / 2)
     return np.array(sorted(out), dtype=np.int64)
+
+
+def around(t0: float, t1: float, every: float = 2.0) -> list[float]:
+    """Moments to look at because of what is said from ``t0`` to ``t1``: people name a thing a
+    little before or after it is shown."""
+    n = max(2, int(np.ceil((t1 - t0 + 2) / every)) + 1)
+    return [float(x) for x in np.linspace(max(0.0, t0 - 1), t1 + 1, n)]
 
 
 def stir(at: F64, found: list[Burst], scout: Scout = Scout()) -> F64:
