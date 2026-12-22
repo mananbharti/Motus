@@ -7,11 +7,13 @@ Decoding the whole video tells, and is what makes frame pickers slow. This goes 
    keyframe shows, and moments the caller adds, such as change points in the sound.
 2. Look: a thumbnail of each shortlisted moment, and of nothing else.
 3. Spread: take one moment after another, always the one farthest from all those taken, where
-   distance counts time as well as how much of the picture differs.
+   distance counts time as well as how much of the picture differs, and is stretched for
+   moments that came with much data or that the question points at.
 
 With one unchanging picture this is even sampling. A notice that is up for two seconds is taken
-early, because nothing else looks like it. How much a different look can count is capped: when
-every shot is new, as in a film, frames still cover its whole length.
+early, because nothing else looks like it. Looks are measured against what usually changes from
+one to the next: in a film every shot is new, so none is unusual, and time decides again. In any
+case no long stretch goes without a frame.
 
 Not in the master doc, whose allocator (:mod:`motus.allocator`) goes by packet statistics alone.
 """
@@ -38,6 +40,7 @@ SIDE = 64  # longer side of a thumbnail
 BLOCK = 4  # thumbnail pixels to a side of the blocks that are compared
 CLEAR = 24.0  # difference (0-255, any colour channel) at which a block has fully changed
 BLANK = 2.0  # spread of a thumbnail's pixels below which it shows nothing
+BIG = 100.0  # size of a burst that counts in full, in robust units; films stay below about 15
 
 
 @dataclass(frozen=True)
@@ -51,17 +54,21 @@ class Scout:
     window_s: float = 0.4  # a burst is the data spent in a window of this length
     apart_s: float = 1.0
     settle_s: float = 0.6  # its outcome is looked for up to this long after its peak
-    alike: float = 5.0  # changing this % of the picture weighs as much as one even step in time
-    most: float = 3.0  # and no change weighs more than this many steps
-    query: float = 1.0  # moments whose speech matches the question count for up to 1 + this
-    place: float = 3.0  # and those the question names ("at the end", "at 3:20") for 1 + this
+    alike: float = 5.0  # changing this % of the picture weighs as much as one even step in time,
+    usual: float = 50.0  # or this percentile of the changes from one look to the next, if more
+    gap: float = 2.5  # no stretch longer than this many even steps goes without a frame
+    burst: float = 0.5  # moments right after a large burst that settled count for 1 + this
+    query: float = 1.0  # those whose speech matches the question for up to 1 + this
+    place: float = 3.0  # those the question names ("at the end", "at 3:20") for 1 + this
 
     def __post_init__(self) -> None:
         if self.keyframes < 1 or self.bursts < 0 or self.per_frame < 0:
             raise ValueError("a shortlist needs at least one keyframe and no negative counts")
-        weights = min(self.most, self.query, self.place)
+        weights = min(self.burst, self.query, self.place)
         if min(self.window_s, self.apart_s, self.alike) <= 0 or weights < 0:
             raise ValueError("windows and distances must be positive")
+        if self.gap < 1:
+            raise ValueError("no choice of frames leaves gaps shorter than one even step")
 
 
 @dataclass(frozen=True)
@@ -69,6 +76,7 @@ class Burst:
     peak: float  # when the most data arrives
     after: float  # the first moment from then on at which little more does
     size: float  # data above the usual, in robust units
+    settled: bool  # whether little more does soon after; a moving camera goes on and on
 
 
 def bursts(t: F64, size: F64, key: BOOL, scout: Scout = Scout(), most: int = 1000) -> list[Burst]:
@@ -102,30 +110,27 @@ def bursts(t: F64, size: F64, key: BOOL, scout: Scout = Scout(), most: int = 100
         near = slice(*np.searchsorted(t, [t[i] - scout.apart_s, t[i] + scout.apart_s]))
         free[near] = False
         quiet = 0.2 * float(np.max(s[int(a[i]) : int(b[i])]))
-        after = int(i)
-        for k in range(after, int(np.searchsorted(t, t[i] + scout.settle_s))):
-            if float(np.max(s[k + 1 : k + 4], initial=0.0)) < quiet:
-                after = k
-                break
-        out.append(Burst(float(t[i]), float(t[after]), float(z[i])))
+        soon = range(int(i), int(np.searchsorted(t, t[i] + scout.settle_s)))
+        after = next((k for k in soon if float(np.max(s[k + 1 : k + 4], initial=0.0)) < quiet), -1)
+        out.append(Burst(float(t[i]), float(t[max(after, i)]), float(z[i]), after >= 0))
     return out
 
 
 def shortlist(
     t: F64,
-    size: F64,
     key: BOOL,
+    found: list[Burst],
     n: int,
     *,
     scout: Scout = Scout(),
     extra: Sequence[float] = (),
 ) -> I64:
-    """Indices of the frames worth a look when ``n`` are wanted, in time order."""
+    """Indices of the frames worth a look when ``n`` are wanted, in time order: keyframes, the
+    outcomes of the ``found`` bursts that none of them shows, and the ``extra`` times."""
     keys = np.nonzero(key)[0]
     if keys.size > scout.keyframes:
         keys = keys[np.linspace(0, keys.size - 1, scout.keyframes).round().astype(np.int64)]
     shown = t[keys]
-    found = bursts(t, size, key, scout)
     peaks = np.array([b.peak for b in found])
     sizes = np.array([b.size for b in found])
     hidden: list[float] = []
@@ -153,17 +158,35 @@ def shortlist(
     return np.array(sorted(out), dtype=np.int64)
 
 
+def stir(at: F64, found: list[Burst], scout: Scout = Scout()) -> F64:
+    """For each time, the size of the largest burst that settled there or up to ``apart_s``
+    before, from 0 (none) to 1 (``BIG`` or more), on a logarithmic scale."""
+    out = np.zeros(at.size)
+    for b in found:
+        if not b.settled:
+            continue
+        since = at - b.peak
+        near = (since >= -scout.window_s / 2) & (since <= scout.apart_s)
+        out[near] = np.maximum(out[near], min(1.0, np.log1p(b.size) / np.log1p(BIG)))
+    return out
+
+
 def difference(thumbs: U8) -> F64:
     """How much of the picture differs between any two thumbnails, in %."""
     n, h, w = thumbs.shape[:3]
     rows, cols = np.arange(0, h, BLOCK), np.arange(0, w, BLOCK)
     summed = np.add.reduceat(np.add.reduceat(thumbs.astype(np.float64), rows, 1), cols, 2)
     pixels = np.outer(np.diff(rows, append=h), np.diff(cols, append=w))
-    blocks = (summed / pixels[None, :, :, None]).reshape(n, -1, thumbs.shape[3])
+    blocks = (summed / pixels[None, :, :, None] / CLEAR).reshape(n, -1, thumbs.shape[3])
+    colours = np.moveaxis(blocks, 2, 0).astype(np.float32)
     out = np.zeros((n, n))
-    for i in range(n):
-        out[i] = np.clip(np.abs(blocks - blocks[i]).max(2) / CLEAR, 0, 1).mean(1)
-    return 100 * out
+    for i in range(n - 1):
+        most = np.abs(colours[0, i + 1 :] - colours[0, i])
+        for c in colours[1:]:
+            np.maximum(most, np.abs(c[i + 1 :] - c[i]), out=most)
+        out[i, i + 1 :] = np.minimum(most, 1).mean(1)
+    whole: F64 = 100 * (out + out.T)
+    return whole
 
 
 def spread(
@@ -182,6 +205,9 @@ def spread(
     difference in %, ``weight`` stretches the distances to moments that matter more, and
     ``blank`` ones are taken only when nothing else is left.
 
+    A moment is passed over when taking it would leave too few frames to keep every stretch
+    below ``scout.gap`` even steps, so that new looks cannot use up the frames that time needs.
+
     The ends of ``span`` count as places where the most typical picture was seen half a step
     away, so frames keep half a step's distance from them as in even sampling, unless something
     unusual is on show there.
@@ -190,7 +216,9 @@ def spread(
     if n < 1:
         return []
     step = max(span[1] - span[0], 1e-9) / (n + len(set(seen)))
-    look = np.minimum(apart / scout.alike, scout.most)
+    changes = np.diag(apart, 1)
+    usual = float(np.percentile(changes, scout.usual)) if changes.size else 0.0
+    look = apart / max(scout.alike, usual)
     typical = int(np.argmin(apart.sum(1)))
     end = 2 * np.minimum(t - span[0], span[1] - t) / step
     near = np.hypot(look[typical], np.maximum(end, 0.0))
@@ -200,12 +228,26 @@ def spread(
     free = np.ones(t.size, dtype=np.bool_)
     free[list(seen)] = False
     shows = np.ones(t.size, dtype=np.bool_) if blank is None else ~blank
+    reach = scout.gap * step
+
+    def wanting(stretch: F64) -> F64:
+        """How many frames it takes to cut a stretch without any into short enough ones."""
+        out: F64 = np.maximum(np.ceil(stretch / reach - 1e-9) - 1, 0)
+        return out
+
+    # half a gap is allowed at either end, as if there were a frame as far outside
+    marks = np.array(sorted([span[0] - reach / 2, *t[list(seen)], span[1] + reach / 2]))
     taken: list[int] = []
-    for _ in range(n):
+    for left in range(n - 1, -1, -1):
         among = free & shows if (free & shows).any() else free
+        after = np.clip(np.searchsorted(marks, t, side="right"), 1, marks.size - 1)
+        a, b = marks[after - 1], marks[after]
+        need = wanting(np.diff(marks)).sum() - wanting(b - a) + wanting(t - a) + wanting(b - t)
+        among &= need <= max(left, float(need[among].min()))
         k = int(np.argmax(np.where(among, near * order, -1.0)))
         taken.append(k)
         free[k] = False
+        marks = np.insert(marks, np.searchsorted(marks, t[k]), t[k])
         near = np.minimum(near, np.hypot(look[k], (t - t[k]) / step))
     return sorted(taken)
 
@@ -240,7 +282,8 @@ def allocate_scout(
         return Allocation([], [], budget, config)
     tt, span = t[idx], (float(t[idx[0]]), float(t[idx[-1]]))
     inside = [x for x in points if span[0] <= x <= span[1]]
-    listed = shortlist(tt, size[idx], keyframe[idx], budget, scout=scout, extra=inside)
+    found = bursts(tt, size[idx], keyframe[idx], scout)
+    listed = shortlist(tt, keyframe[idx], found, budget, scout=scout, extra=inside)
     old = np.searchsorted(tt, np.asarray(seen, dtype=np.float64) + 1e-3, side="right") - 1
     old = np.unique(old[old >= 0])
     listed = np.union1d(listed, old)
@@ -248,7 +291,7 @@ def allocate_scout(
         listed = np.union1d(listed, _evenly(tt.size, budget + old.size))
     at = tt[listed]
     thumbs = look(idx[listed])
-    weight = np.ones(at.size)
+    weight = 1.0 + scout.burst * stir(at, found, scout)
     if relevance is not None:
         weight += scout.query * relevance[idx][listed]
     named = None if question is None else place_density(at, question, span[1])

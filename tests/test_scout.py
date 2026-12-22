@@ -20,6 +20,7 @@ from motus.scout import (
     difference,
     shortlist,
     spread,
+    stir,
 )
 
 FPS = 10
@@ -49,20 +50,30 @@ def test_bursts_are_found_in_order_of_size_and_keyframes_are_not_bursts() -> Non
 def test_only_what_no_keyframe_shows_costs_a_look_of_its_own() -> None:
     # A stays from 33 to 71 s: the keyframe at 40 s shows it. B is gone after two seconds.
     size = sizes((33.0, 3000), (71.0, 3000), (73.0, 3000))
-    at = T[shortlist(T, size, KEY, 4)]
+    at = T[shortlist(T, KEY, bursts(T, size, KEY), 4)]
     extra = [x for x in at if x % 10 > 0.05 and 10 - x % 10 > 0.05]
     assert [round(x, 1) for x in extra if x > 30 and x < 80] == [pytest.approx(71, abs=0.5)]
     # with a keyframe budget the list stays short, and callers can add moments of their own
-    few = T[shortlist(T, size, KEY, 4, scout=Scout(keyframes=3, bursts=1, per_frame=0))]
+    few = T[
+        shortlist(T, KEY, bursts(T, size, KEY), 4, scout=Scout(keyframes=3, bursts=1, per_frame=0))
+    ]
     assert len(few) <= 3 + 1 + 4
-    more = T[shortlist(T, size, KEY, 4, extra=[55.0, 40.2])]
+    more = T[shortlist(T, KEY, bursts(T, size, KEY), 4, extra=[55.0, 40.2])]
     assert 55.0 in np.round(more, 3)
     assert not np.any(np.isclose(more, 40.2))  # the keyframe next to it does
 
 
+def test_moments_after_large_bursts_count_for_more() -> None:
+    found = bursts(T, sizes((33.0, 900), (71.5, 50_000)), KEY)
+    at = np.array([10.0, 32.0, 33.3, 71.4, 72.0, 90.0])
+    got = stir(at, found)
+    assert list(got[[0, 1, 5]]) == [0, 0, 0] and got[4] == 1 and 0.2 < got[2] < 0.9
+    assert list(stir(at, [])) == [0] * 6
+
+
 def test_every_even_step_has_a_candidate_without_any_keyframe() -> None:
     none = np.zeros(T.size, dtype=bool)
-    at = T[shortlist(T, sizes(), none, 6)]
+    at = T[shortlist(T, none, bursts(T, sizes(), none), 6)]
     assert np.histogram(at, bins=6, range=(0, 120))[0].min() >= 1
 
 
@@ -94,7 +105,7 @@ def test_a_look_seen_nowhere_else_is_taken_early() -> None:
     odd[61, 61] = 0
     for n in (2, 3, 6):
         assert 61 in spread(t, odd, n, (0.0, 100.0))
-    assert 61 not in spread(t, odd, 3, (0.0, 100.0), scout=Scout(most=0))  # looks ignored
+    assert 61 not in spread(t, odd, 3, (0.0, 100.0), scout=Scout(alike=1e9))  # looks ignored
     blank = np.arange(t.size) == 61
     assert 61 not in spread(t, odd, 12, (0.0, 100.0), blank=blank)
     assert 61 in spread(t, odd, t.size, (0.0, 100.0), blank=blank)  # when all are wanted
@@ -147,9 +158,10 @@ def test_a_notice_of_two_seconds_is_caught_by_four_frames() -> None:
     near = allocate_scout(T, np.zeros(T.size), size, KEY, 6, look, relevance=rel)
     assert any(95 <= f.t <= 105 for f in near.frames)
     end = "What is shown at the very end?"
-    asked = allocate_scout(T, np.zeros(T.size), size, KEY, 6, look, question=end)
+    even = Scout(burst=0)
+    asked = allocate_scout(T, np.zeros(T.size), size, KEY, 6, look, question=end, scout=even)
     assert any(f.t >= 108 for f in asked.frames)
-    plain = allocate_scout(T, np.zeros(T.size), size, KEY, 6, look)
+    plain = allocate_scout(T, np.zeros(T.size), size, KEY, 6, look, scout=even)
     assert not any(f.t >= 108 for f in plain.frames)
     everything = allocate_scout(T[:7], np.zeros(7), size[:7], KEY[:7], 20, look)
     assert len(everything.frames) == 7
@@ -217,6 +229,6 @@ def test_an_index_from_before_sizes_were_kept_reads_them_once(notice: Path, tmp_
 
 
 def test_bad_settings_are_refused() -> None:
-    for bad in ({"keyframes": 0}, {"bursts": -1}, {"alike": 0.0}, {"most": -1.0}):
+    for bad in ({"keyframes": 0}, {"bursts": -1}, {"alike": 0.0}, {"burst": -1.0}, {"gap": 0.5}):
         with pytest.raises(ValueError):
             Scout(**bad)  # type: ignore[arg-type]
