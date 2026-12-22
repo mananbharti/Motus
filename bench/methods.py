@@ -124,6 +124,28 @@ class Uniform(Method):
         return Plan(tuple((t, self.side) for t in times), 0.0, time.perf_counter() - start)
 
 
+class Sized(Method):
+    """Another method's choice, shown in frames of another size: with matched tokens, as many as
+    the tokens buy."""
+
+    def __init__(self, inner: Method, side: int) -> None:
+        self.inner, self.side = inner, side
+        self.name = f"{inner.name}-{side}"
+        self.cache = inner.cache
+
+    def prepare(self, q: Question) -> None:
+        self.inner.prepare(q)
+
+    def plan(self, q: Question, req: Request) -> Plan:
+        n = req.budget
+        if req.token_cap is not None and req.model is not None:
+            video = probe(q.path).video
+            each = req.model.tokens(*fit(video.width, video.height, self.side))
+            n = max(1, req.token_cap // each)
+        plan = self.inner.plan(q, replace(req, budget=n))
+        return replace(plan, frames=tuple((t, self.side) for t, _ in plan.frames))
+
+
 class Oracle(Uniform):
     """Uniform sampling with one frame moved to the middle of the event the question is about: a
     ceiling, not a method. Only the ``screens`` task knows where its events are."""
@@ -496,7 +518,9 @@ class WithSpeech(Method):
 
 
 def innermost(method: Method) -> Method:
-    return method.inner if isinstance(method, WithSpeech) else method
+    while isinstance(method, WithSpeech | Sized):
+        method = method.inner
+    return method
 
 
 V2 = AllocatorConfig(within="settled", tier_by="spatial")  # candidates, not the doc's rules
@@ -520,8 +544,10 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
     ``-larger`` keeps 30% of the tokens to enlarge detailed frames.
 
     ``scout`` is the other candidate (:mod:`motus.scout`): packet sizes only draw up a shortlist,
-    and thumbnails of those moments decide. ``scout-<side>`` sends frames of another size, as
-    many as the tokens buy, like ``uniform-<side>``.
+    and thumbnails of those moments decide.
+
+    ``<method>-<side>`` sends frames of another size, as many as the tokens buy, so that every
+    method can be compared at the same size.
 
     ``<any of them>+speech`` spends part of the token cap on speech that matches the question
     (:class:`WithSpeech`).
@@ -531,17 +557,24 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
     def scouting(side: int) -> Method:
         return Motus(f"scout-{side}", cache, detail="fast", scout=Scout(), side=side)
 
-    plain: dict[str, Callable[[], Method]] = {
-        "uniform": Uniform,
-        **{f"uniform-{side}": partial(Uniform, side) for side in (160, 224, 320, 640, 896)},
-        "oracle": Oracle,
-        **{f"oracle-{side}": partial(Oracle, side) for side in (224, 320, 640, 896)},
+    def sized(make: Callable[[], Method], side: int) -> Method:
+        return Sized(make(), side)
+
+    published: dict[str, Callable[[], Method]] = {
         "fps1": Fps,
         "keyframe": lambda: Keyframes(cache),
         "scene": lambda: Scene(cache),
         "mpdecimate": lambda: Mpdecimate(cache),
         "videoctx": lambda: Videoctx(cache),
         "claude-real-video": lambda: ClaudeRealVideo(cache),
+    }
+    plain: dict[str, Callable[[], Method]] = {
+        "uniform": Uniform,
+        **{f"uniform-{side}": partial(Uniform, side) for side in (160, 224, 320, 640, 896)},
+        "oracle": Oracle,
+        **{f"oracle-{side}": partial(Oracle, side) for side in (224, 320, 640, 896)},
+        **published,
+        **{f"{name}-320": partial(sized, make, 320) for name, make in published.items()},
         "motus": lambda: Motus("motus", cache),
         "motus-fast": lambda: Motus("motus-fast", cache, detail="fast"),
         **{

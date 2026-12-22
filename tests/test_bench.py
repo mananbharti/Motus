@@ -27,6 +27,7 @@ from bench.methods import (
     Mpdecimate,
     Request,
     Scene,
+    Sized,
     Uniform,
     WithSpeech,
     check_asr,
@@ -97,6 +98,25 @@ def test_baselines_on_a_clip_with_known_cuts(clip: Clip, tmp_path: Path) -> None
     panning = [t for t in kept if CUTS_S[0] <= t < CUTS_S[1]]
     assert len(panning) == int((CUTS_S[1] - CUTS_S[0]) * fps)  # every panned frame differs
     assert any(BURST_S[0] <= t < BURST_S[1] for t in kept)
+
+
+@pytest.mark.parametrize("name", ["fps1", "keyframe", "scene", "mpdecimate", "videoctx"])
+def test_baselines_may_use_small_frames_too(clip: Clip, tmp_path: Path, name: str) -> None:
+    """The same choice of moments with a larger budget: as many small frames as the cap buys."""
+    q, make = question(clip("h264_mp4")), methods(tmp_path)
+    cost = GridCost("m", cell=8, min_tokens=1, max_tokens=4096, extra=2)
+    small = Sized(make[name](), 160)
+    each, cap = cost.tokens(160, 90), 3 * cost.tokens(320, 180)
+    n = cap // each
+    assert n > 6
+    plan = small.plan(q, Request(3, False, cap, cost))
+    assert {side for _, side in plan.frames} == {160} and len(plan.frames) * each <= cap
+    assert [t for t, _ in plan.frames] == [
+        t for t, _ in make[name]().plan(q, Request(n, False)).frames
+    ]
+    assert len(small.plan(q, Request(3, False)).frames) == 3  # with matched frames: as many
+    assert make[f"{name}-320"]().name == f"{name}-320"
+    assert make[f"{name}-320"]().cache == make[name]().cache  # one scan serves both
 
 
 def test_motus_plans_and_fits_a_token_cap(clip: Clip, tmp_path: Path) -> None:
