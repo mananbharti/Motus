@@ -95,3 +95,38 @@ Secondary, and labelled so:
 **A false start.** At 18:30 a second copy of the job queue was started by mistake. It began six
 runs on test splits; each stopped before its model was up, so no frame was chosen and no question
 answered. The three that got far enough to write a `run.json` left an entry there.
+
+## Amended on 22 December 2026, at night
+
+Written before any test run with speech had started, and while the first test runs without speech
+were being answered; nobody had looked at their results. Questions 1 to 5 stand as they were.
+
+**How speech is shown.** On the development talks MOTUS had the right page among its frames in 9
+of 10 cases, and the model still named another page: it had to match the times in a list of
+subtitles with the times of the frames. So speech can now stand between the frames, each line
+where it is said. Tried on the 48 development questions of talks and on 120 of Video-MME, in %
+right at N = 8 | 16, always within the same tokens:
+
+| Speech in the prompt | Talks, MOTUS | Talks, even | Video-MME, MOTUS | Video-MME, even |
+|---|---:|---:|---:|---:|
+| none (MOTUS still picks by it) | 54.2 \| 43.8 | 33.3 \| 39.6 | 53.3 \| 57.5 | 60.0 \| 56.7 |
+| `+speech`: matches and samples of the rest, listed after the frames | 64.6 \| 58.3 | 41.7 \| 31.2 | 53.3 \| 61.7 | 60.8 \| 56.7 |
+| `+woven`: the same text between the frames | 77.1 \| 83.3 | 35.4 \| 39.6 | 56.7 \| 60.8 | 55.8 \| 62.5 |
+| `+matched`: only what matches, between the frames | 79.2 \| 66.7 | 33.3 \| 50.0 | | |
+| `+context`: that, with what is said right before and after | 87.5 \| 72.9 | 18.8 \| 43.8 | 56.7 \| 63.3 | 59.2 \| 62.5 |
+| `+said`: `+context`, then samples of the rest | 83.3 \| 83.3 | 27.1 \| 39.6 | 50.8 \| 60.8 | 53.3 \| 63.3 |
+
+MOTUS uses `+context`. `+said` was to replace it if it did more than 3 points better on talks,
+averaged over N, and at most 3 worse on Video-MME; it did 3.1 better and 4.2 worse.
+
+**Question 6 becomes:** is `scout-320+context` more accurate than even sampling, `videoctx-320`
+and `claude-real-video-320`, at N = 8 and at N = 16, when each of those is shown speech in the
+layout, `+speech` or `+context`, that does better for it on the test questions themselves? That
+choice can only favour the others. The six tests are corrected together, as before.
+
+**Speech on Video-MME** (secondary) likewise: `scout-320+context` against `uniform-320` with
+`+context` and with `+speech`, and each without speech in the prompt.
+
+**Speed.** Reading the sound took most of the time on long videos and was made faster after the
+freeze. Its result is the same: the change points and pauses of all 72 development videos with
+sound, 18.9 hours, did not change.
