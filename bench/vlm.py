@@ -218,6 +218,10 @@ class Server:
     def command(self) -> tuple[list[str], dict[str, str]]:
         lm, proj, _ = model_files(self.backend, self.models)
         exe, env, self.devices = binary()
+        # llama-server keeps old prompts in RAM, up to 8 GiB by default. Nothing here goes back
+        # to one, and on a 16 GB machine it exhausts the memory. (An environment variable, since
+        # builds without that cache would refuse the flag.)
+        env = {**env, "LLAMA_ARG_CACHE_RAM": "0"}
         cmd = [
             exe,
             "--model", str(lm),

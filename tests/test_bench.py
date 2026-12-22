@@ -403,6 +403,18 @@ def _fake_server(path: Path, listing: str) -> Path:
     return path
 
 
+def test_model_server_keeps_no_old_prompts_in_ram(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bench import vlm
+
+    monkeypatch.setattr(vlm, "model_files", lambda *_: (Path("lm.gguf"), Path("proj.gguf"), []))
+    monkeypatch.setattr(vlm, "binary", lambda: ("llama-server", {"PATH": "/bin"}, []))
+    cmd, env = vlm.Server(vlm.BACKENDS["qwen3vl-2b"], tmp_path, tmp_path / "log").command()
+    assert env == {"PATH": "/bin", "LLAMA_ARG_CACHE_RAM": "0"}
+    assert cmd[cmd.index("--parallel") + 1] == "1"
+
+
 def test_llama_server_choice_prefers_a_gpu(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from bench import vlm
 

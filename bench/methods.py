@@ -167,7 +167,9 @@ class Scanned(Method):
             "seconds": seconds,
             "duration": duration,
         }
-        f.write_text(json.dumps(body) + "\n")
+        part = f.with_suffix(f".{os.getpid()}.part")  # a killed run leaves no half-written scan
+        part.write_text(json.dumps(body) + "\n")
+        part.replace(f)
         return times, seconds, duration
 
     def thin(self, times: list[float], n: int) -> list[float]:
