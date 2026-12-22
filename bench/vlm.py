@@ -51,6 +51,7 @@ class Reply:
     prompt_ms: float | None  # server-side prompt processing, images included
     predicted_ms: float | None
     wall_s: float
+    first: dict[str, float] = field(default_factory=dict)  # likeliest first tokens: log-prob.
 
 
 class Client:
@@ -96,6 +97,8 @@ class Client:
             "max_tokens": max_tokens,
             "seed": 0,
             "cache_prompt": cache,
+            "logprobs": True,
+            "top_logprobs": 20,
             "stream": False,
         }
         req = urllib.request.Request(
@@ -111,6 +114,7 @@ class Client:
             detail = e.read().decode(errors="replace")[:500]
             raise RuntimeError(f"VLM server error {e.code}: {detail}") from e
         wall = time.perf_counter() - start
+        logprobs = (out["choices"][0].get("logprobs") or {}).get("content") or [{}]
         usage = out.get("usage", {})
         timings = out.get("timings", {})
         return Reply(
@@ -120,6 +124,7 @@ class Client:
             prompt_ms=timings.get("prompt_ms"),
             predicted_ms=timings.get("predicted_ms"),
             wall_s=wall,
+            first={t["token"]: t["logprob"] for t in logprobs[0].get("top_logprobs", [])},
         )
 
 

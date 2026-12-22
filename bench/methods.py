@@ -8,8 +8,8 @@ with every question about that video.
 
 Baselines (master doc 6.1), all at DEFAULT_SIDE on the longer side unless named otherwise:
   uniform     N frames at the centres of N equal slices of the video
-  uniform-224, uniform-896  the same at another size; when tokens are matched, as many frames as
-              the tokens of N frames at DEFAULT_SIDE buy, so frames are traded for resolution
+  uniform-160, -224, -320, -896  the same at another size; when tokens are matched, as many
+              frames as the tokens of N frames at DEFAULT_SIDE buy: frames traded for resolution
   fps1        1 frame per second (mid-second), thinned evenly to N
   keyframe    the codec's keyframes (I/IDR), thinned evenly to N or topped up in the widest gaps
   scene       FFmpeg's scene score, select='gt(scene,0.3)', the cut frames plus the first frame
@@ -33,6 +33,7 @@ import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -58,8 +59,8 @@ SCAN_VERSION = 2  # bump to invalidate cached per-video scans
 class Request:
     budget: int  # frames
     subtitles: bool  # the condition puts subtitles in the prompt, so selectors may read them
-    token_cap: int | None = None  # matched-token runs: most visual tokens a method may spend
-    model: GridCost | None = None  # the VLM's token cost, for methods that budget tokens
+    token_cap: int | None = None  # matched-token runs: most tokens a method's frames may cost
+    model: GridCost | None = None  # what a frame costs the VLM, its caption included
 
 
 @dataclass(frozen=True)
@@ -432,8 +433,7 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
     flat = AllocatorConfig(tiers=(448, 448, 448))
     return {
         "uniform": Uniform,
-        "uniform-224": lambda: Uniform(224),
-        "uniform-896": lambda: Uniform(896),
+        **{f"uniform-{side}": partial(Uniform, side) for side in (160, 224, 320, 896)},
         "fps1": Fps,
         "keyframe": lambda: Keyframes(cache),
         "scene": lambda: Scene(cache),

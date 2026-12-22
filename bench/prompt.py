@@ -9,6 +9,7 @@ listed below: ". So the text a method gets depends on the frames it picked, as i
 from __future__ import annotations
 
 import base64
+import math
 import re
 from typing import Any, Literal
 
@@ -70,6 +71,19 @@ def _norm(s: str) -> str:
 def _body(option: str) -> str:
     """An option's text without its "A. " label."""
     return re.sub(r"^[A-E][\.\)]\s*", "", option.strip())
+
+
+def option_probs(first: dict[str, float], letters: str) -> dict[str, float] | None:
+    """The model's belief in each option: the probabilities of the letters as the first token of
+    its reply, scaled to sum to 1. A letter outside the reported tokens counts as the least
+    likely of them; None when no letter was reported."""
+    if not any(t.strip() in letters for t in first if t.strip()):
+        return None
+    floor = min(first.values())
+    seen = {x: [p for t, p in first.items() if t.strip() == x] or [floor] for x in letters}
+    p = {x: sum(math.exp(v) for v in ps) for x, ps in seen.items()}
+    total = sum(p.values())
+    return {x: v / total for x, v in p.items()}
 
 
 def parse_answer(text: str, options: tuple[str, ...]) -> str | None:

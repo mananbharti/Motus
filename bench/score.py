@@ -6,8 +6,11 @@ Confidence intervals resample videos, not questions (a video's questions are cor
 10,000 cluster-bootstrap draws, seed 0. Each method is compared with the baseline on the same
 questions: the accuracy difference with a paired cluster-bootstrap CI, and McNemar's exact
 two-sided test on the discordant pairs. Failed rows (a method erroring on a video) count as
-wrong and are listed. Writes summary.md and summary.json next to the logs. ``--by`` also prints
-accuracy within each value of a question's metadata (video length, question type, domain).
+wrong and are listed. ``p(gold)``, the probability the model gives the right option, moves with
+smaller changes than right or wrong does, so tuning on the dev split looks at it as well; the
+headline number is always accuracy. Writes summary.md and summary.json next to the logs.
+``--by`` also prints accuracy within each value of a question's metadata (video length,
+question type, domain).
 """
 
 from __future__ import annotations
@@ -91,6 +94,7 @@ def summarize(rows: list[dict[str, Any]], baseline: str = "uniform") -> list[dic
             "n": n,
             "videos": len(by_video),
             "accuracy": acc,
+            "p_gold": _mean([r.get("p_gold") for r in rs]),
             "ci": cluster_ci(by_video),
             "errors": sum(1 for r in rs if "error" in r),
             "unparsed": sum(1 for r in rs if "reply" in r and r.get("pred") is None),
@@ -108,8 +112,12 @@ def summarize(rows: list[dict[str, Any]], baseline: str = "uniform") -> list[dic
             theirs = {r["qid"]: r for r in base}
             shared = sorted(set(mine) & set(theirs))
             diff: dict[str, list[float]] = defaultdict(list)
+            belief: dict[str, list[float]] = defaultdict(list)
             b = c = 0
             for qid in shared:
+                p, p0 = mine[qid].get("p_gold"), theirs[qid].get("p_gold")
+                if p is not None and p0 is not None:
+                    belief[mine[qid]["video"]].append(p - p0)
                 x, y = bool(mine[qid].get("correct")), bool(theirs[qid].get("correct"))
                 diff[mine[qid]["video"]].append(float(x) - float(y))
                 b += x and not y
@@ -123,6 +131,8 @@ def summarize(rows: list[dict[str, Any]], baseline: str = "uniform") -> list[dic
                     "wins": b,
                     "losses": c,
                     "p": mcnemar(b, c),
+                    "p_gold": _mean([d for v in belief.values() for d in v]),
+                    "p_gold_ci": cluster_ci(belief),
                 }
         out.append(entry)
     return out
@@ -144,9 +154,9 @@ def markdown(summary: list[dict[str, Any]]) -> str:
                 f"### {e['task']} {e['split']}, subtitles: {e['subtitles']}, matched {e['match']}",
                 "",
                 "| method | N | questions | accuracy % [95% CI] | vs baseline, points [95% CI] | "
-                "wins/losses | McNemar p | visual tok/q | prompt tok/q | prep s/video | "
-                "select s/q | extract s/q | VLM s/q |",
-                "|---|---:|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
+                "wins/losses | McNemar p | p(gold) % | vs baseline [95% CI] | visual tok/q | "
+                "prompt tok/q | prep s/video | select s/q | extract s/q | VLM s/q |",
+                "|---|---:|---:|---|---|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|",
             ]
         lo, hi = e["ci"]
         acc = "-"
@@ -159,6 +169,11 @@ def markdown(summary: list[dict[str, Any]]) -> str:
             wl, p = f"{vs['wins']}/{vs['losses']}", f"{vs['p']:.3f}"
         else:
             delta, wl, p = "-", "-", "-"
+        belief = "-"
+        if vs and vs["p_gold"] is not None:
+            plo, phi = vs["p_gold_ci"]
+            belief = f"{100 * vs['p_gold']:+.1f} [{100 * plo:+.1f}, {100 * phi:+.1f}]"
+        gold = "-" if e["p_gold"] is None else f"{100 * e['p_gold']:.1f}"
         flags = ""
         if e["errors"]:
             flags += f" ({e['errors']} failed)"
@@ -166,6 +181,7 @@ def markdown(summary: list[dict[str, Any]]) -> str:
             flags += f" ({e['unparsed']} unparsed)"
         lines.append(
             f"| {e['method']}{flags} | {e['budget']} | {e['n']} | {acc} | {delta} | {wl} | {p} | "
+            f"{gold} | {belief} | "
             f"{_f(e['visual_tokens'], '.0f')} | {_f(e['prompt_tokens'], '.0f')} | "
             f"{_f(e['prep_s_per_video'], '.2f')} | {_f(e['select_s'], '.3f')} | "
             f"{_f(e['extract_s'], '.2f')} | {_f(e['vlm_s'], '.2f')} |"

@@ -4,6 +4,7 @@ against a stand-in OpenAI-compatible server (the CI smoke test for bench.run).""
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import threading
 from collections.abc import Callable, Iterator
@@ -244,9 +245,12 @@ class FakeVLM(BaseHTTPRequestHandler):
         FakeVLM.seen.append(body)
         parts = body["messages"][0]["content"]
         images = sum(p["type"] == "image_url" for p in parts)
+        says, other = "AB" if images % 2 == 0 else "BA"
+        top = {says: 0.6, f" {says}": 0.1, other: 0.2, "The": 0.05}
+        first = {"top_logprobs": [{"token": t, "logprob": math.log(p)} for t, p in top.items()]}
         self._send(
             {
-                "choices": [{"message": {"content": "A" if images % 2 == 0 else "B"}}],
+                "choices": [{"message": {"content": says}, "logprobs": {"content": [first]}}],
                 "usage": {"prompt_tokens": 40 + 30 * images, "completion_tokens": 1},
                 "timings": {"prompt_ms": 5.0, "predicted_ms": 1.0},
             }
@@ -330,6 +334,7 @@ def test_run_end_to_end(
         assert r["pred"] == ("A" if len(r["frames"]) % 2 == 0 else "B")
         assert r["correct"] == (r["pred"] == r["gold"])
         assert r["prompt_tokens"] == 40 + 30 * len(r["frames"]) and r["vlm_s"] > 0
+        assert r["p_gold"] == (0.7 if r["correct"] else 0.2)  # "C" and "D" were not reported
     texts = [
         p["text"]
         for body in FakeVLM.seen
@@ -384,7 +389,9 @@ def test_run_end_to_end(
     summary = json.loads((out / "summary.json").read_text())
     cells = {(e["method"], e["budget"]): e for e in summary}
     assert cells[("uniform", 2)]["accuracy"] == 0.5  # "A" for two frames: right once
-    assert cells[("motus", 3)]["vs_baseline"]["baseline"] == "uniform"
+    assert cells[("uniform", 2)]["p_gold"] == pytest.approx(0.45)
+    versus = cells[("motus", 3)]["vs_baseline"]
+    assert versus["baseline"] == "uniform" and versus["p_gold"] == 0  # as many frames each
     assert (out / "summary.md").read_text().startswith("### videomme dev")
 
 
@@ -407,6 +414,16 @@ def _fake_server(path: Path, listing: str) -> Path:
     path.write_text("#!/bin/sh\n" + lines)
     path.chmod(0o755)
     return path
+
+
+def test_belief_in_each_option_comes_from_the_first_token() -> None:
+    first = {"A": math.log(0.5), " A": math.log(0.1), "C": math.log(0.3), "The": math.log(0.02)}
+    p = prompt.option_probs(first, "ABCD")
+    assert p is not None and sum(p.values()) == pytest.approx(1)
+    assert p["A"] / p["C"] == pytest.approx(2)  # both spellings of the letter count
+    assert p["B"] == p["D"] == pytest.approx(0.02 / 0.94)  # unseen: at most the least seen
+    assert prompt.option_probs({"The": -0.1, "": -3.0}, "ABCD") is None
+    assert prompt.option_probs({}, "ABCD") is None
 
 
 def test_model_server_keeps_no_old_prompts_in_ram(

@@ -4,8 +4,10 @@
 
 Sends one image at each of SIZES (plus the same prompt without it) and records the server's
 prompt-token difference. The grid model is fitted by search; the fit, its worst error and the raw
-measurements go to bench/token_costs.json. Runs use the fitted model for visual-token estimates
-and for ``--match tokens``; nothing in the harness assumes a model's constants.
+measurements go to bench/token_costs.json, with the mean cost of the time caption that goes in
+front of every frame. Runs use the fitted model for visual-token estimates, and with the caption
+added for ``--match tokens``: many small frames bring many captions, and those are paid for too.
+Nothing in the harness assumes a model's constants.
 """
 
 from __future__ import annotations
@@ -15,7 +17,8 @@ import io
 import itertools
 import json
 import logging
-from dataclasses import asdict
+import math
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -40,6 +43,13 @@ def load(backend: str) -> GridCost | None:
     return GridCost(**entry["cost"]) if entry else None
 
 
+def per_frame(backend: str) -> GridCost | None:
+    """What one frame adds to the prompt: its image and its caption. None if not measured."""
+    grid = load(backend)
+    caption = json.loads(FILE.read_text())[backend].get("caption_tokens") if grid else None
+    return replace(grid, extra=grid.extra + math.ceil(caption)) if grid and caption else None
+
+
 def _jpeg(w: int, h: int) -> bytes:
     rng = np.random.default_rng(w * 7919 + h)
     buf = io.BytesIO()
@@ -55,6 +65,15 @@ def measure(client: Client) -> list[tuple[int, int, int]]:
         parts = [prompt.text_part(prompt.caption(0.0)), prompt.image_part(_jpeg(w, h)), text]
         out.append((w, h, client.chat(parts, max_tokens=1).prompt_tokens - base))
     return out
+
+
+def measure_caption(client: Client) -> float:
+    """Mean tokens of a frame's caption, over times from the first second to the first hour."""
+    times = [round(3600 ** (i / 49), 1) for i in range(50)]
+    text = prompt.text_part("Describe the video in one word.")
+    base = client.chat([text], max_tokens=1).prompt_tokens
+    parts = [prompt.text_part(prompt.caption(t)) for t in times]
+    return (client.chat([*parts, text], max_tokens=1).prompt_tokens - base) / len(times)
 
 
 def fit_grid(name: str, measured: list[tuple[int, int, int]]) -> tuple[GridCost, int]:
@@ -85,23 +104,26 @@ def main(argv: list[str] | None = None) -> None:
     a = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     if a.server_url:
-        measured = measure(Client(a.server_url))
+        client = Client(a.server_url)
+        measured, caption = measure(client), measure_caption(client)
     else:
         log = Path("bench/results/costs") / f"{a.backend}-server.log"
         with Server(BACKENDS[a.backend], a.models, log) as server:
-            measured = measure(Client(server.url))
+            client = Client(server.url)
+            measured, caption = measure(client), measure_caption(client)
     grid, err = fit_grid(a.backend, measured)
     table = json.loads(FILE.read_text()) if FILE.is_file() else {}
     table[a.backend] = {
         "cost": asdict(grid),
         "max_abs_error": err,
+        "caption_tokens": caption,
         "measured": [list(m) for m in measured],
         "measured_on": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     FILE.write_text(json.dumps(table, indent=1) + "\n")
     for w, h, n in measured:
         print(f"{w}x{h}: {n} tokens (model {grid.tokens(w, h)})")
-    print(f"fit: {grid}  worst error {err} tokens")
+    print(f"fit: {grid}  worst error {err} tokens; caption {caption:.2f} tokens")
 
 
 if __name__ == "__main__":

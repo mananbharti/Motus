@@ -9,7 +9,8 @@ estimates only, rows in plans.jsonl). Conditions:
   --subtitles none|sampled|full  subtitles in the prompt (lmms-eval's modes); selectors may read
                                  subtitles only when the prompt has them
   --match frames|tokens          every method gets N frames, or at most N x (tokens of one
-                                 DEFAULT_SIDE frame) visual tokens (needs a calibrated backend)
+                                 DEFAULT_SIDE frame and its time caption) (needs a calibrated
+                                 backend: ``bench.costs``)
 
 Times are comparable across methods: each video is read into the page cache before any method
 opens it, and the model answers warm-up requests before the first timed one. Preparation times
@@ -221,6 +222,7 @@ def _items(
     one after another for each method and budget: most methods show them the same frames."""
     transcripts: dict[Path, Transcript | None] = {}
     frames = Frames()
+    each = costs.per_frame(args.backend)
     for path, group in itertools.groupby(qs, key=lambda q: q.path):
         todo = [
             (m, q, key)
@@ -234,8 +236,8 @@ def _items(
         cap = None
         for i, (method, q, key) in enumerate(todo, 1):
             budget = key[2]
-            if args.match == "tokens" and model is not None:
-                cap = budget * model.tokens(*fit(v.width, v.height, DEFAULT_SIDE))
+            if args.match == "tokens" and each is not None:
+                cap = budget * each.tokens(*fit(v.width, v.height, DEFAULT_SIDE))
             row: dict[str, Any] = dict(zip(KEY, key, strict=True))
             row |= {
                 "task": q.task,
@@ -246,7 +248,7 @@ def _items(
             }
             content = None
             try:
-                plan = method.plan(q, Request(budget, args.subtitles != "none", cap, model))
+                plan = method.plan(q, Request(budget, args.subtitles != "none", cap, each))
                 shots, extract_s = frames.get(path, plan)
             except Exception as e:  # a method failing on a video is a result, not a crash
                 log.exception("%s failed on %s", method.name, q.video)
@@ -308,7 +310,7 @@ def run(args: argparse.Namespace) -> Path:
         log.info("nothing left to do in %s", out)
         return out
     model: GridCost | None = costs.load(args.backend)
-    if args.match == "tokens" and model is None:
+    if args.match == "tokens" and costs.per_frame(args.backend) is None:
         raise SystemExit(
             "--match tokens needs a calibrated token cost: "
             f"python -m bench.costs --backend {args.backend}"
@@ -366,10 +368,12 @@ def run(args: argparse.Namespace) -> Path:
                 ask = client.chat_shared if args.untimed else client.chat
                 reply = ask(content, max_tokens=args.max_tokens)
                 pred = prompt.parse_answer(reply.text, q.options)
+                probs = prompt.option_probs(reply.first, q.letters)
                 row |= {
                     "reply": reply.text,
                     "pred": pred,
                     "correct": pred == q.answer,
+                    "p_gold": round(probs[q.answer], 5) if probs else None,
                     "prompt_tokens": reply.prompt_tokens,
                     "completion_tokens": reply.completion_tokens,
                     "prompt_ms": reply.prompt_ms,
