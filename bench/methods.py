@@ -253,20 +253,29 @@ def _plane(frame: Any, i: int) -> np.ndarray:
     return a[: p.height, : p.width]
 
 
-def differs(cur: np.ndarray, ref: np.ndarray) -> bool:
+def differs(cur: np.ndarray, ref: np.ndarray, band: int = 16) -> bool:
     """FFmpeg vf_mpdecimate ``diff_planes``: 8x8 SADs on a 4-pixel grid (x from 8); the planes
-    differ if any SAD exceeds ``hi`` or more than ``frac`` of (w/16)*(h/16) exceed ``lo``."""
+    differ if any SAD exceeds ``hi`` or more than ``frac`` of (w/16)*(h/16) exceed ``lo``.
+
+    Works down the picture ``band`` grid rows at a time and stops as soon as the answer is
+    known, which on moving pictures is almost at once.
+    """
     h, w = cur.shape
     h4, w4 = h // 4, w // 4
     if h4 < 2 or w4 < 4:
         return False
-    d = np.abs(cur[: h4 * 4, : w4 * 4].astype(np.int16) - ref[: h4 * 4, : w4 * 4].astype(np.int16))
-    b = d.reshape(h4, 4, w4, 4).sum(axis=(1, 3), dtype=np.int32)
-    sad = b[:-1, :-1] + b[1:, :-1] + b[:-1, 1:] + b[1:, 1:]
-    sad = sad[:, 2:]
-    if (sad > HI).any():
-        return True
-    return int((sad > LO).sum()) > int((w // 16) * (h // 16) * FRAC)
+    allowed = int((w // 16) * (h // 16) * FRAC)
+    changed = 0
+    for top in range(0, h4 - 1, band):  # SAD rows top..end-1 need grid rows top..end
+        end = min(top + band, h4 - 1)
+        rows = slice(top * 4, (end + 1) * 4)
+        d = np.abs(cur[rows, : w4 * 4].astype(np.int16) - ref[rows, : w4 * 4].astype(np.int16))
+        b = d.reshape(end + 1 - top, 4, w4, 4).sum(axis=(1, 3), dtype=np.int32)
+        sad = (b[:-1, :-1] + b[1:, :-1] + b[:-1, 1:] + b[1:, 1:])[:, 2:]
+        changed += int((sad > LO).sum())
+        if changed > allowed or (sad > HI).any():
+            return True
+    return False
 
 
 class Mpdecimate(Scanned):
