@@ -29,6 +29,7 @@ Rows = dict[tuple[str, str, int], dict[str, dict[str, Any]]]  # (task, method, N
 OURS, EVEN, NO_LOOKS = "scout-320", "uniform-320", "motus-fast-320"
 TOOLS = ("videoctx-320", "claude-real-video-320")
 MARGIN = 0.03  # question 3: how much worse still counts as no price
+CURVES = (OURS, EVEN, "claude-real-video-320", "videoctx-320", NO_LOOKS)
 NAMES = {
     "scout-320": "MOTUS",
     "motus-fast-320": "MOTUS, packets only",
@@ -355,6 +356,18 @@ def curves(t: Rows, task: str, methods: Sequence[str]) -> dict[str, list[tuple[f
     return {m: v for m, v in out.items() if v}
 
 
+def plot(t: Rows, task: str) -> str:
+    """The ``CURVES`` as pgfplots lines, for the inside of an axis; each has its own style."""
+    found = curves(t, task, CURVES)
+    lines = ["% Written by bench/report.py from the run logs; do not edit."]
+    for i, m in enumerate(CURVES, 1):
+        if m in found:
+            at = " ".join(f"({tokens:.0f},{100 * acc:.1f})" for tokens, acc in found[m])
+            line = rf"\addplot[series {i}] coordinates {{{at}}};"
+            lines.append(rf"{line} \addlegendentry{{{NAMES[m]}}}")
+    return "\n".join(lines) + "\n"
+
+
 def markdown(head: Sequence[str], body: Iterable[Sequence[str]]) -> str:
     rows = ["| " + " | ".join(r) + " |" for r in (head, *body)]
     return "\n".join([rows[0], "|---|" + "---:|" * (len(head) - 1), *rows[1:]]) + "\n"
@@ -373,6 +386,7 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="python -m bench.report")
     p.add_argument("runs", type=Path, nargs="+", help="run folders, all of one model")
     p.add_argument("--tex", type=Path, help="also write every number for the paper to this file")
+    p.add_argument("--plot", type=Path, help="and accuracy on screens against tokens to this one")
     p.add_argument("--prefix", default="", help="goes before the numbers' names, e.g. 8b/")
     p.add_argument("--into", type=Path, help="also put the table of accuracies into this README")
     a = p.parse_args(argv)
@@ -392,6 +406,8 @@ def main(argv: list[str] | None = None) -> None:
     if a.tex is not None:
         found = numbers(t) | {f"heard/{k}": v for k, v in numbers(heard).items()}
         a.tex.write_text(tex({a.prefix + k: v for k, v in sorted(found.items())}))
+    if a.plot is not None:
+        a.plot.write_text(plot(t, "screens"))
     if a.into is not None:
         between(a.into, "\n" + accuracies + "\n")
 

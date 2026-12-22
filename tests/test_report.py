@@ -94,6 +94,9 @@ def test_report_prints_answers_and_writes_numbers(
 def test_curves_have_a_point_for_every_budget() -> None:
     got = report.curves(report.table(rows()), "screens", ["scout-320", "nobody"])
     assert got == {"scout-320": [(800.0, pytest.approx(2 / 3)), (1600.0, pytest.approx(2 / 3))]}
+    drawn = report.plot(report.table(rows()), "screens")
+    line = r"\addplot[series 1] coordinates {(800,66.7) (1600,66.7)}; \addlegendentry{MOTUS}"
+    assert line in drawn and "[series 5]" in drawn and "[series 3]" not in drawn
 
 
 def test_asking_again_pays_for_what_is_new() -> None:
