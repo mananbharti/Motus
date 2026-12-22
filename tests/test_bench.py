@@ -147,6 +147,9 @@ def test_fit_grid_recovers_a_known_model() -> None:
     measured = [(w, h, truth.tokens(w, h)) for w, h in costs.SIZES]
     grid, err = costs.fit_grid("q", measured)
     assert err == 0 and all(grid.tokens(w, h) == n for w, h, n in measured)
+    odd = GridCost("q", cell=32, min_tokens=8, max_tokens=2116, extra=2)  # llama.cpp's default
+    grid, err = costs.fit_grid("q", [(w, h, odd.tokens(w, h)) for w, h in costs.SIZES])
+    assert err == 0 and grid == odd
 
 
 def test_prompt_layout_and_subtitles() -> None:

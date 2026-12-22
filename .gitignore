@@ -3,6 +3,7 @@ MOTUS-master-doc.md
 PLAN.md
 
 # Benchmark data, model weights, caches and run outputs
+*.log
 /data/
 /models/
 /runs/

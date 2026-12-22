@@ -58,12 +58,16 @@ def measure(client: Client) -> list[tuple[int, int, int]]:
 
 
 def fit_grid(name: str, measured: list[tuple[int, int, int]]) -> tuple[GridCost, int]:
-    """The grid model closest to ``measured`` (worst-case token error), and that error."""
+    """The grid model closest to ``measured`` (worst-case token error), and that error.
+
+    A server may cap images at any size, not just a round one, so every measured count is also
+    tried as the cap: a square image over the cap costs exactly that.
+    """
     best: tuple[int, int, GridCost] | None = None
+    round_caps = {256, 512, 1024, 1280, 2048, 4096, 16384, 65536}
     for cell, extra in itertools.product((14, 16, 28, 32), range(0, 5)):
-        for lo, hi in itertools.product(
-            (1, 2, 4, 8, 16, 32, 64, 128, 256), (256, 512, 1024, 1280, 2048, 4096, 16384, 65536)
-        ):
+        caps = sorted(round_caps | {n - extra for _, _, n in measured if n - extra >= 256})
+        for lo, hi in itertools.product((1, 2, 4, 8, 16, 32, 64, 128, 256), caps):
             g = GridCost(name, cell, lo, hi, extra)
             errs = [abs(g.tokens(w, h) - n) for w, h, n in measured]
             score = (max(errs), sum(errs))

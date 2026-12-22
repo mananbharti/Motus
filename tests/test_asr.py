@@ -160,11 +160,16 @@ def test_real_whisper_agrees_with_subtitles() -> None:
     subs = {p.stem: p for p in (REPO / "data" / "videomme" / "subtitles").rglob("*.srt")}
     videos = sorted((REPO / "data" / "videomme" / "videos").glob("*.mp4"))
     pairs = [(v, subs[v.stem]) for v in videos if v.stem in subs]
-    if not (model / "model.bin").is_file() or not pairs:
-        pytest.skip("needs models/whisper-base and a Video-MME video with subtitles")
-    video, srt = pairs[0]
+    spoken = [  # some videos open with music, some speak another language
+        (v, said)
+        for v, srt in pairs
+        if len(said := _words(read_subtitle_file(srt).text(0, 60))) >= 40
+        and {"that", "this", "with", "have", "they"} & said
+    ]
+    if not (model / "model.bin").is_file() or not spoken:
+        pytest.skip("needs models/whisper-base and a Video-MME video with English speech")
+    video, said = spoken[0]
     tr = asr.transcribe(video, str(model), max_seconds=60)
     assert tr is not None and tr.cues and tr.language == "en"
-    said = _words(read_subtitle_file(srt).text(0, 60))
     heard = _words(tr.text())
-    assert said and len(said & heard) / len(said) >= 0.5  # most subtitle words are recognised
+    assert len(said & heard) / len(said) >= 0.7  # most subtitle words are recognised
