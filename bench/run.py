@@ -12,16 +12,17 @@ estimates only, rows in plans.jsonl). Conditions:
                                  DEFAULT_SIDE frame) visual tokens (needs a calibrated backend)
 
 Times are comparable across methods: each video is read into the page cache before any method
-opens it, and the model answers warm-up requests before the first timed one.
+opens it, and the model answers warm-up requests before the first timed one. Preparation times
+are left out when the cache was filled by several jobs at once (``bench.prep``).
 """
 
 from __future__ import annotations
 
 import argparse
 import io
+import itertools
 import json
 import logging
-import os
 import platform
 import subprocess
 import sys
@@ -37,12 +38,19 @@ from typing import Any
 import av
 from PIL import Image
 
-from bench import costs, prompt
-from bench.methods import DEFAULT_SIDE, ClaudeRealVideo, Method, Motus, Plan, Request, methods
+from bench import costs, prep, prompt
+from bench.methods import (
+    DEFAULT_SIDE,
+    ClaudeRealVideo,
+    Method,
+    Plan,
+    Request,
+    check_asr,
+    methods,
+)
 from bench.tasks import Question, load
 from bench.vlm import BACKENDS, Client, Server, model_files
 from motus import __version__
-from motus import asr as speech
 from motus.frames import extract, fit
 from motus.probe import probe
 from motus.tokens import GridCost
@@ -183,30 +191,8 @@ def _transcript(q: Question, cache: dict[Path, Transcript | None]) -> Transcript
     return cache[q.subtitles]
 
 
-def _check_asr(chosen: list[Method], models: Path) -> None:
-    """Methods that recognise speech use the pinned local model and never download one: a run
-    that silently fell back to no transcript, or fetched weights mid-run, would not be the
-    method it names."""
-    needs = sorted({m.asr for m in chosen if isinstance(m, Motus) and m.asr})
-    if not needs:
-        return
-    os.environ.setdefault("MOTUS_WHISPER_DIR", str(models.resolve()))
-    os.environ["HF_HUB_OFFLINE"] = "1"
-    if not speech.available():
-        raise SystemExit(
-            "speech recognition is not installed: "
-            "uv pip install --offline --no-index --find-links models/wheels faster-whisper"
-        )
-    for name in needs:
-        if not Path(speech.model_path(name)).is_dir():
-            raise SystemExit(
-                f"no local Whisper model {name!r} under $MOTUS_WHISPER_DIR: "
-                f"python -m bench.data fetch --only whisper-{name}"
-            )
-
-
 def run(args: argparse.Namespace) -> Path:
-    loaded = load(args.task, args.split, args.data)
+    loaded = load(args.task, args.split, args.data, args.durations)
     qs = loaded.questions
     if args.videos:
         keep = sorted({q.video for q in qs})[: args.videos]
@@ -218,6 +204,10 @@ def run(args: argparse.Namespace) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     rows_path = out / ("plans.jsonl" if args.plan_only else "rows.jsonl")
     done = _done(rows_path)
+    asked = itertools.product((q.qid for q in qs), args.methods, args.budgets)
+    if all((*a, args.match, args.subtitles) in done for a in asked):
+        log.info("nothing left to do in %s", out)
+        return out
     model: GridCost | None = costs.load(args.backend)
     if args.match == "tokens" and model is None:
         raise SystemExit(
@@ -229,7 +219,8 @@ def run(args: argparse.Namespace) -> Path:
     if unknown:
         raise SystemExit(f"unknown methods {unknown}; known: {sorted(registry)}")
     chosen: list[Method] = [registry[m]() for m in args.methods]
-    _check_asr(chosen, args.models)
+    check_asr(chosen, args.models)
+    shared = prep.shared_cpu(args.cache)
     ffmpeg_cli = _ffmpeg_cli()
     if ffmpeg_cli is None and any(isinstance(m, ClaudeRealVideo) for m in chosen):
         raise SystemExit("claude-real-video needs the ffmpeg command on PATH")
@@ -248,10 +239,14 @@ def run(args: argparse.Namespace) -> Path:
         "cpu": _cpu(),
         "gpu": _gpu(),
         "token_cost": asdict(model) if model else None,
+        "prep_times": "left out: prepared in parallel" if shared else "measured",
         "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     if not args.plan_only and not args.server_url:
         meta["model_files"] = model_files(BACKENDS[args.backend], args.models)[2]
+    if (out / "run.json").is_file():  # rows already logged keep the record of how they were made
+        old = json.loads((out / "run.json").read_text())
+        meta["earlier_runs"] = [*old.pop("earlier_runs", []), old]
     (out / "run.json").write_text(json.dumps(meta, indent=1) + "\n")
     log.info(
         "%d questions on %d videos (%d of the split's videos not on disk)",
@@ -308,7 +303,7 @@ def run(args: argparse.Namespace) -> Path:
                     "sizes": [list(s) for _, _, s in shots],
                     "visual_tokens": sum(model.tokens(*s) for _, _, s in shots) if model else None,
                     "token_cap": cap,
-                    "prep_s": round(plan.prep_s, 4),
+                    "prep_s": None if shared else round(plan.prep_s, 4),
                     "select_s": round(plan.select_s, 4),
                     "extract_s": round(extract_s, 4),
                     "notes": list(plan.notes),
@@ -356,6 +351,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--budgets", type=lambda s: [int(x) for x in s.split(",")], default=[8, 16])
     p.add_argument("--subtitles", choices=["none", "sampled", "full"], default="none")
     p.add_argument("--match", choices=["frames", "tokens"], default="frames")
+    p.add_argument(
+        "--durations", type=lambda s: s.split(","), help="Video-MME classes, e.g. short,medium"
+    )
     p.add_argument("--videos", type=int, help="only the first N videos (by id) on disk")
     p.add_argument("--plan-only", action="store_true", help="selection and extraction only, no VLM")
     p.add_argument(

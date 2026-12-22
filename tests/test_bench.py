@@ -13,7 +13,7 @@ from typing import Any, ClassVar
 
 import pytest
 
-from bench import costs, prompt, run, score
+from bench import costs, prep, prompt, run, score
 from bench.methods import (
     DEFAULT_SIDE,
     Fps,
@@ -23,9 +23,10 @@ from bench.methods import (
     Request,
     Scene,
     Uniform,
+    check_asr,
     spread,
 )
-from bench.tasks import Question
+from bench.tasks import Question, load
 from motus.allocator import Frame
 from motus.tokens import GridCost, fit_tokens
 from motus.transcript import Cue, Transcript
@@ -332,8 +333,24 @@ def test_run_end_to_end(
     assert len(FakeVLM.seen) == len(rows) + len(meta["warm_up_s"])
 
     calls = len(FakeVLM.seen)
-    go("--subtitles", "sampled")  # resume: nothing left to do
-    assert len(FakeVLM.seen) == calls
+    go("--subtitles", "sampled")  # resume: nothing left to do, and the record stays as it was
+    assert len(FakeVLM.seen) == calls and json.loads((out / "run.json").read_text()) == meta
+    go("--subtitles", "sampled", "--budgets", "2,3,4")
+    more = json.loads((out / "run.json").read_text())
+    assert [m["started"] for m in more["earlier_runs"]] == [meta["started"]]
+    assert len(FakeVLM.seen) == calls + 2 * 3 + len(more["warm_up_s"])
+
+    (tmp_path / "cache" / prep.MARK).touch()  # as bench.prep leaves it
+    go("--plan-only", "--name", "later")
+    later = tmp_path / "results" / "later"
+    plans = [json.loads(line) for line in (later / "plans.jsonl").read_text().splitlines()]
+    assert {r["prep_s"] for r in plans} == {None} and {r["prep_s"] for r in rows} != {None}
+    assert "parallel" in json.loads((later / "run.json").read_text())["prep_times"]
+
+    assert len(load("videomme", "dev", data, ["short"]).questions) == 2
+    assert load("videomme", "dev", data, ["long"]).total_questions == 0
+    with pytest.raises(ValueError, match="only Video-MME has them"):
+        load("egoschema", "dev", data, ["short"])
 
     score.main([str(out)])
     summary = json.loads((out / "summary.json").read_text())
@@ -341,6 +358,20 @@ def test_run_end_to_end(
     assert cells[("uniform", 2)]["accuracy"] == 0.5  # "A" for two frames: right once
     assert cells[("motus", 3)]["vs_baseline"]["baseline"] == "uniform"
     assert (out / "summary.md").read_text().startswith("### videomme dev")
+
+
+def test_prepare_does_each_piece_of_work_once(clip: Clip, tmp_path: Path) -> None:
+    names = ["uniform", "keyframe", "motus-fast", "motus-fast-v2"]  # the last two share an index
+    cache = tmp_path / "cache"
+    q = question(clip("h264_mp4"))
+    assert prep.prepare(names, [q, q], cache, jobs=2) == []
+    assert prep.shared_cpu(cache) and not prep.shared_cpu(tmp_path)
+    assert sorted(p.name for p in cache.iterdir()) == [prep.MARK, "keyframe", "motus-fast"]
+    assert len(list((cache / "keyframe").iterdir())) == 1
+    broken = tmp_path / "broken.mp4"
+    broken.write_bytes(b"not a video")
+    failed = prep.prepare(["keyframe"], [q, question(broken)], cache, jobs=2)
+    assert len(failed) == 1 and failed[0].startswith("keyframe broken: ")
 
 
 def _fake_server(path: Path, listing: str) -> Path:
@@ -408,11 +439,11 @@ def test_runs_with_speech_recognition_need_the_local_model(
     chosen = [Motus("motus-asr", tmp_path, asr="base"), Motus("motus", tmp_path)]
     monkeypatch.setattr(asr, "available", lambda: False)
     with pytest.raises(SystemExit, match="not installed"):
-        run._check_asr(chosen, models)
+        check_asr(chosen, models)
     monkeypatch.setattr(asr, "available", lambda: True)
     with pytest.raises(SystemExit, match="fetch --only whisper-base"):
-        run._check_asr(chosen, models)
+        check_asr(chosen, models)
     (models / "whisper-base").mkdir(parents=True)
     (models / "whisper-base" / "model.bin").write_bytes(b"")
-    run._check_asr(chosen, models)  # ready: no download can happen mid-run
-    run._check_asr([Motus("motus", tmp_path)], models)  # nothing to check without asr
+    check_asr(chosen, models)  # ready: no download can happen mid-run
+    check_asr([Motus("motus", tmp_path)], models)  # nothing to check without asr

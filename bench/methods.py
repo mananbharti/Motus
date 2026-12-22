@@ -27,6 +27,7 @@ from __future__ import annotations
 import itertools
 import json
 import math
+import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -39,6 +40,7 @@ import numpy as np
 
 from bench import external
 from bench.tasks import Question
+from motus import asr as speech
 from motus.allocator import AllocatorConfig
 from motus.index import VideoIndex, index_video, video_id
 from motus.packets import read_tier0
@@ -90,6 +92,10 @@ def _duration(path: Path) -> float:
 
 class Method:
     name = "method"
+    cache: Path | None = None  # where its one-off work per video is kept, if it has any
+
+    def prepare(self, q: Question) -> None:
+        """Do and cache the one-off work on ``q``'s video."""
 
     def plan(self, q: Question, req: Request) -> Plan:
         raise NotImplementedError
@@ -125,10 +131,13 @@ class Scanned(Method):
     """
 
     def __init__(self, cache: Path) -> None:
-        self.cache = cache / self.name
+        self.cache: Path = cache / self.name
 
     def scan(self, path: Path) -> list[float]:
         raise NotImplementedError
+
+    def prepare(self, q: Question) -> None:
+        self.scanned(q)
 
     def scanned(self, q: Question) -> tuple[list[float], float, float]:
         """Candidate times, scan seconds and duration for ``q``'s video."""
@@ -323,12 +332,16 @@ class Motus(Method):
         asr: str | None = None,
     ) -> None:
         self.name = name
-        self.cache = cache / (f"motus-{detail}" + (f"-asr-{Path(asr).name}" if asr else ""))
+        folder = f"motus-{detail}" + (f"-asr-{Path(asr).name}" if asr else "")
+        self.cache: Path = cache / folder
         self.detail = detail
         self.audio, self.transcript, self.query = audio, transcript, query
         self.config = config
         self.asr = asr
         self._index: dict[Path, VideoIndex] = {}
+
+    def prepare(self, q: Question) -> None:
+        self.index(q)
 
     def index(self, q: Question) -> VideoIndex:
         ix = self._index.get(q.path)
@@ -421,3 +434,25 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
         "motus-fast-v2": lambda: Motus("motus-fast-v2", cache, detail="fast", config=V2),
         "motus-asr": lambda: Motus("motus-asr", cache, asr=ASR_MODEL),
     }
+
+
+def check_asr(chosen: list[Method], models: Path) -> None:
+    """Methods that recognise speech use the pinned local model and never download one: a run
+    that silently fell back to no transcript, or fetched weights mid-run, would not be the
+    method it names."""
+    needs = sorted({m.asr for m in chosen if isinstance(m, Motus) and m.asr})
+    if not needs:
+        return
+    os.environ.setdefault("MOTUS_WHISPER_DIR", str(models.resolve()))
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    if not speech.available():
+        raise SystemExit(
+            "speech recognition is not installed: "
+            "uv pip install --offline --no-index --find-links models/wheels faster-whisper"
+        )
+    for name in needs:
+        if not Path(speech.model_path(name)).is_dir():
+            raise SystemExit(
+                f"no local Whisper model {name!r} under $MOTUS_WHISPER_DIR: "
+                f"python -m bench.data fetch --only whisper-{name}"
+            )

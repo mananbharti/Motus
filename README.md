@@ -124,6 +124,7 @@ uv sync --extra bench
 uv run python -m bench.data fetch                 # staged downloads: models, ASR, subtitles, videos
 uv pip install --offline --no-index --find-links models/wheels faster-whisper  # ASR, once fetched
 uv run python -m bench.costs --backend qwen3vl-2b  # measure the model's tokens per image
+uv run python -m bench.prep --split dev --jobs 5  # optional: scan and index videos in parallel
 uv run python -m bench.run --task videomme --split dev --backend qwen3vl-2b \
     --methods uniform,fps1,keyframe,scene,mpdecimate,videoctx,claude-real-video,motus,motus-fast \
     --budgets 8,16
@@ -134,7 +135,8 @@ uv run python -m bench.score bench/results/videomme-dev-qwen3vl-2b-none-frames
 "sampled" mode), and only then may selectors read subtitles. `--match tokens` gives every method
 the visual tokens of N frames at 448 px instead of N frames; MOTUS variants fit their tiers to
 that cap, lowering the least important frames when over it and raising the most important when
-under it. `--plan-only` measures selection without a VLM. The `mpdecimate` baseline
+under it. `--plan-only` measures selection without a VLM. After `bench.prep`, runs report no
+preparation times, because jobs that compete for the CPU cannot be timed fairly. The `mpdecimate` baseline
 reimplements FFmpeg's rule in NumPy, because PyAV's FFmpeg build lacks the filter, so its timing
 is not FFmpeg's.
 

@@ -8,6 +8,7 @@ options come as "A. ...", the answer as a 0-based index; no subtitles.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from bench.data import datasets
 
 LETTERS = "ABCDE"
 TASKS = ("videomme", "egoschema")
+DURATIONS = ("short", "medium", "long")  # Video-MME's classes: under 2.5 min, 4-15, 30-60
 
 
 @dataclass(frozen=True)
@@ -52,12 +54,17 @@ def _videos(root: Path, task: str) -> dict[str, Path]:
     return {p.stem: p for p in found}
 
 
-def load(task: str, split: str, root: Path = Path("data")) -> Loaded:
-    """Questions of ``task``/``split`` whose video is on disk, grouped by video."""
+def load(
+    task: str, split: str, root: Path = Path("data"), durations: Sequence[str] | None = None
+) -> Loaded:
+    """Questions of ``task``/``split`` whose video is on disk, grouped by video; for Video-MME
+    optionally only those in some of its duration classes."""
     import pandas as pd
 
     if task not in TASKS:
         raise ValueError(f"unknown task {task!r}; expected one of {TASKS}")
+    if durations is not None and (task != "videomme" or not set(durations) <= set(DURATIONS)):
+        raise ValueError(f"durations {list(durations)}: only Video-MME has them, {DURATIONS}")
     wanted = set(_split_ids(task, split))
     df = pd.read_parquet(root / task / "annotations.parquet")
     videos = _videos(root, task)
@@ -65,6 +72,8 @@ def load(task: str, split: str, root: Path = Path("data")) -> Loaded:
     if task == "videomme":
         subs = {p.stem: p for p in (root / task / "subtitles").rglob("*.srt")}
         df = df[df.videoID.isin(wanted)]
+        if durations is not None:
+            df = df[df.duration.isin(durations)]
         for r in df.itertuples(index=False):
             if r.videoID not in videos:
                 continue
