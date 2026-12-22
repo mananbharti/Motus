@@ -17,6 +17,7 @@ from motus.shares import (
     place_density,
     place_frames,
     places,
+    positions,
 )
 
 FPS = 25.0
@@ -68,6 +69,31 @@ def test_frames_settle_away_from_a_change() -> None:
     calm = times(1, Shares(novelty=0, query=0, place=0), novelty)[0]
     assert abs(calm - 50) >= 1.4 and 25 <= calm <= 75
     assert times(1, Shares(novelty=0, query=0, place=0))[0] == pytest.approx(50, abs=1 / FPS)
+
+
+def test_new_places_even_out_the_gaps_that_were_left() -> None:
+    assert [p for p, _ in positions(4, np.zeros(0))] == [0.125, 0.375, 0.625, 0.875]
+    places = [p for p, _ in positions(2, np.array([0.5]))]
+    assert places == pytest.approx([1 / 6, 5 / 6])  # each end: a spacing and a half
+    # one wide gap takes them all: three frames cut 0.8 into four
+    assert [p for p, _ in positions(3, np.array([0.1, 0.9]))] == pytest.approx([0.3, 0.5, 0.7])
+
+
+@pytest.mark.parametrize("first", [1, 5, 8, 13])
+def test_asking_for_more_pays_only_for_new_frames(first: int) -> None:
+    rng = np.random.default_rng(first)
+    novelty = rng.normal(0, 1, T.size) + 6 * (rng.random(T.size) < 0.01)
+    had: list[float] = []
+    for n in (first, 8, 16):
+        new = [f.t for f in allocate_shares(T, novelty, n, shares=NONE, seen=had).frames]
+        assert len(new) == n and new == sorted(new) and not set(new) & set(had)
+        had = sorted([*had, *(round(t, 3) for t in new)])  # as an agent hands them back
+    edges = np.array([0.0, *had, 100.0])
+    assert np.diff(edges)[1:-1].max() < 2.05 * 100 / len(had)  # never far from even
+
+    few = allocate_shares(T[:10], novelty[:10], 6, shares=NONE)
+    rest = allocate_shares(T[:10], novelty[:10], 6, shares=NONE, seen=[f.t for f in few.frames])
+    assert len(few.frames) == 6 and len(rest.frames) == 4  # and then the video is used up
 
 
 def test_common_looks_get_fewer_frames_per_second() -> None:

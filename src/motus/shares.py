@@ -23,14 +23,18 @@ Within its step each frame may settle: of the frames in the middle half, the cal
 (lowest novelty over +-``settle_s``), which avoids dissolves and motion blur. A keyframe there is
 preferred when its surroundings are calm (at most ``key_margin`` above the video's median): it
 decodes on its own, while any other frame first needs everything since the keyframe before it.
+
+Asking for more is cheap: given the frames already ``seen``, the new ones go into the widest gaps
+between them, so eight frames and then eight more cover the video nearly as evenly as sixteen
+chosen at once, and only the new ones are paid for.
 """
 
 from __future__ import annotations
 
 import math
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
-from itertools import pairwise
 
 import numpy as np
 import numpy.typing as npt
@@ -126,6 +130,31 @@ def calmness(t: F64, novelty: F64, key: BOOL | None, half_s: float) -> F64:
     return out
 
 
+def positions(n: int, seen: F64) -> list[tuple[float, float]]:
+    """``n`` new places in [0, 1] that together with the places ``seen`` leave the gaps as even
+    as they can be, and the spacing around each. With nothing seen: the middles of ``n`` steps.
+
+    A gap between two frames that takes m new ones is cut into m + 1 spacings. A gap at an end
+    of the video is cut into m + 1/2: uniform sampling leaves half a spacing there too.
+    """
+    cuts = np.concatenate([[0.0], np.sort(seen), [1.0]])
+    width = np.diff(cuts)
+    extra = np.ones(width.size)
+    extra[0] -= 0.5
+    extra[-1] -= 0.5
+    new = np.zeros(width.size, dtype=np.int64)
+    for _ in range(n):
+        parts = new + extra
+        spacing = np.where(parts > 0, width / np.maximum(parts, 1e-12), np.inf)
+        new[int(np.argmax(spacing))] += 1
+    out: list[tuple[float, float]] = []
+    for k in np.nonzero(new)[0]:
+        gap = float(width[k] / (new[k] + extra[k]))
+        first = float(cuts[k]) + (gap / 2 if k == 0 else gap)
+        out += [(first + i * gap, gap) for i in range(int(new[k]))]
+    return out
+
+
 def place_frames(
     t: F64,
     novelty: F64,
@@ -134,38 +163,33 @@ def place_frames(
     settle_s: float = 0.5,
     key: BOOL | None = None,
     key_margin: float | None = None,
+    seen: list[int] | None = None,
 ) -> list[int]:
-    """``n`` frame indices (fewer only if the video has fewer frames), one per step."""
-    if n >= t.size:
-        return list(range(t.size))
-    step = steps(t, density, n)
-    dt = np.diff(t, append=t[-1] + np.median(np.diff(t)))
-    cum = np.cumsum(density * dt) - density * dt / 2
-    each = float((density * dt).sum()) / n
+    """``n`` frame indices, in time order, at even steps of cumulative mass; fewer only if the
+    video has no more. Frames already ``seen`` are not picked again and count as steps taken."""
+    free = np.ones(t.size, dtype=np.bool_)
+    free[seen or []] = False
+    if n >= int(free.sum()):
+        return [int(i) for i in np.nonzero(free)[0]]
+    mass = density * np.diff(t, append=t[-1] + np.median(np.diff(t)))
+    cum = (np.cumsum(mass) - mass / 2) / mass.sum()
     calm = calmness(t, novelty, key, settle_s) if settle_s > 0 else np.zeros(t.size)
     cheap = np.zeros(t.size, dtype=np.bool_)
     if key is not None and key_margin is not None:
         cheap = key & (calm <= np.median(calm) + key_margin)
     picked: list[int] = []
-    for k in range(n):
-        idx = np.nonzero(step == k)[0]
-        if idx.size == 0:  # one frame outweighs a whole step
-            continue
-        off = np.abs(cum[idx] / each - (k + 0.5))  # 0 at the middle of the step, 0.5 at its ends
-        middle = off <= 0.25
-        if settle_s > 0 and middle.any():
-            idx, off = idx[middle], off[middle]
+    for place, gap in positions(n, cum[~free] if seen else np.zeros(0)):
+        off = np.abs(cum - place) / gap  # 0 at the middle of the step, 0.5 at its ends
+        idx = np.nonzero(free & (off <= 0.25))[0]
+        if settle_s > 0 and idx.size:
             if cheap[idx].any():
-                idx, off = idx[cheap[idx]], off[cheap[idx]]
-            picked.append(int(idx[np.argmin(calm[idx] + 1e-6 * off)]))
+                idx = idx[cheap[idx]]
+            best = int(idx[np.argmin(calm[idx] + 1e-6 * off[idx])])
         else:
-            picked.append(int(idx[np.argmin(off)]))
-    while len(picked) < n:  # split the widest gaps
-        edges = [-1, *picked, t.size]
-        gaps = [(b - a, a, b) for a, b in pairwise(edges)]
-        _, a, b = max(gaps)
-        picked = sorted([*picked, (a + b) // 2])
-    return picked
+            best = int(np.argmin(np.where(free, off, np.inf)))
+        picked.append(best)
+        free[best] = False
+    return sorted(picked)
 
 
 _WHERE = r"(?:video|film|movie|clip|recording|footage|show|episode|match|game|play|story)"
@@ -245,8 +269,10 @@ def allocate_shares(
     spatial: F64 | None = None,
     config: AllocatorConfig = AllocatorConfig(),
     shares: Shares = Shares(),
+    seen: Sequence[float] = (),
 ) -> Allocation:
     """Choose ``budget`` frames by shares; the counterpart of :func:`motus.allocator.allocate`.
+    ``seen`` are the times of frames shown before: the new ones fill the gaps they left.
 
     All frames get the middle tier, or tiers by detail when ``config.tier_by == "spatial"``. The
     allocation's segments are the steps, so the manifest shows where the budget went."""
@@ -266,7 +292,9 @@ def allocate_shares(
         common=None if common is None else common[idx],
     )
     key = None if keyframe is None else keyframe[idx]
-    picked = place_frames(tt, nv, density, budget, shares.settle_s, key, shares.key_margin)
+    shown = [int(k) for k in np.unique(np.searchsorted(tt, np.asarray(seen) + 1e-3, "right") - 1)]
+    shown = [k for k in shown if k >= 0]
+    picked = place_frames(tt, nv, density, budget, shares.settle_s, key, shares.key_margin, shown)
     middle = config.tiers[1] if not source_long_side else min(config.tiers[1], source_long_side)
     tiers = [middle] * len(picked)
     if config.tier_by == "spatial" and spatial is not None:
