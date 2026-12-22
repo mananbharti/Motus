@@ -409,7 +409,9 @@ class Motus(Method):
         self._index: dict[Path, VideoIndex] = {}
 
     def prepare(self, q: Question) -> None:
-        self.index(q)
+        ix = self.index(q)
+        if self.scout is not None:  # look at the usual shortlist now; a question may add to it
+            ix.allocate(DEFAULT_LOOKS, scout=self.scout, use_transcript=False)
 
     def index(self, q: Question) -> VideoIndex:
         ix = self._index.get(q.path)
@@ -498,6 +500,7 @@ class Motus(Method):
         return Plan(tuple((f.t, side) for f in alloc.frames), prep, took, tuple(notes))
 
 
+DEFAULT_LOOKS = 32  # frames asked for when a scout looks at a video ahead of time
 SPEECH = "+speech"
 
 

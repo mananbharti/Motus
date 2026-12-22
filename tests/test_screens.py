@@ -73,7 +73,7 @@ def test_answers_are_spread_over_the_letters() -> None:
         rng = random.Random(spec.name)
         s = SCENES[spec.kind](rng, spec.minutes * 60, spec.lengths)
         letters.update(q["answer"] for q in questions(spec, s, rng))
-    assert sum(letters.values()) == 144 and all(20 <= letters[x] <= 55 for x in "ABCD")
+    assert sum(letters.values()) == 288 and all(50 <= letters[x] <= 95 for x in "ABCD")
 
 
 def test_a_terminal_keeps_an_event_in_view_and_then_clears_it() -> None:

@@ -497,6 +497,20 @@ def _fake_server(path: Path, listing: str) -> Path:
     return path
 
 
+def test_a_scout_looks_while_it_prepares(clip: Clip, tmp_path: Path) -> None:
+    """So that a run only adds what a question points at, and still counts the time."""
+    q, scout = question(clip("h264_mp4")), methods(tmp_path)["scout-320"]()
+    assert isinstance(scout, Motus)
+    scout.prepare(q)
+    (kept,) = tmp_path.rglob("thumbs.npz")
+    before = kept.read_bytes()
+    plan = scout.plan(q, Request(4, False))
+    assert len(plan.frames) == 4 and kept.read_bytes() == before
+    ix = scout.index(q)
+    assert plan.prep_s == pytest.approx(ix.meta["timings_s"]["index"] + ix.thumbs_s)
+    assert ix.thumbs_s > 0
+
+
 def test_belief_in_each_option_comes_from_the_first_token() -> None:
     first = {"A": math.log(0.5), " A": math.log(0.1), "C": math.log(0.3), "The": math.log(0.02)}
     p = prompt.option_probs(first, "ABCD")

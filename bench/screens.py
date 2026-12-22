@@ -46,7 +46,7 @@ W, H = 1280, 720
 MINUTES = (2, 4, 8, 16)
 EVENT_S = (1.0, 2.0, 4.0, 8.0, 16.0)
 EVENTS = 3  # per video
-REPEATS = {"dev": 1, "test": 2}  # videos per kind of screen and length
+REPEATS = {"dev": 1, "test": 4}  # videos per kind of screen and length
 
 # How screens get recorded: a desktop recorder's H.264 with the encoder's own keyframes (up to
 # 250 frames apart), a meeting recorder's keyframe every two seconds, a browser's VP9, HEVC.
