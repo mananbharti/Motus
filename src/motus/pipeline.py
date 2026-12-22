@@ -41,6 +41,7 @@ from motus.novelty import (
 )
 from motus.packets import VideoPackets, read_tier0
 from motus.probe import MediaInfo, probe
+from motus.scout import SIDE as LOOK_SIDE
 from motus.scout import Look, Scout, allocate_scout
 from motus.shares import Shares, allocate_shares
 from motus.transcript import Transcript, load_transcript, relevance, semantic_shifts
@@ -285,6 +286,7 @@ def select(
     asr: str | None = None,
     query: str | None = None,
     query_weight: float = 1.0,
+    scout: Scout | None = None,
 ) -> Selection:
     a = analyse(
         path,
@@ -300,6 +302,11 @@ def select(
     )
     notes = list(a.notes)
     t = time.perf_counter()
+
+    def look(frames: npt.NDArray[np.int64]) -> npt.NDArray[np.uint8]:
+        asked = [(float(a.packets.t[k]), LOOK_SIDE) for k in frames]
+        return np.stack([np.asarray(g.image) for g in extract(a.path, asked, workers=workers)])
+
     allocation = choose(
         a.packets.t,
         a.novelty,
@@ -313,6 +320,9 @@ def select(
         query=query,
         query_weight=query_weight,
         config=config,
+        scout=scout,
+        size=a.packets.size.astype(np.float64),
+        look=look,
         notes=notes,
     )
     timings = {**a.timings_s, "allocate": time.perf_counter() - t}

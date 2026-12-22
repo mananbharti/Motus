@@ -99,13 +99,18 @@ def test_cli_frames(clip, tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
     out_dir = tmp_path / "frames"
     args = ["frames", str(clip("h264_mp4")), "--budget", "6", "--out", str(out_dir)]
     args += ["--whisper-model", "none"]  # the default asks for speech recognition
-    assert main(args) == 0
+    assert main([*args, "--side", "160"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["signal_tier"] == 0 and [f["tier"] for f in out["frames"]] == [160] * 6
+
+    segments = ["--picker", "segments"]  # the master doc's allocator, with motion vectors
+    assert main([*args, *segments]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["signal_tier"] == 1 and len(out["frames"]) == 6 and not out["notes"]
     assert all(Path(f["path"]).is_file() for f in out["frames"])
     assert json.loads((out_dir / "manifest.json").read_text())["allocated"] == 6
     assert {"tier0", "tier1", "allocate", "extract", "total"} <= set(out["timings_s"])
-    assert main(["frames", str(clip("vp9_webm")), "--budget", "4"]) == 0
+    assert main(["frames", str(clip("vp9_webm")), "--budget", "4", *segments]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["signal_tier"] == 0 and "packet statistics only" in out["notes"][0]
 

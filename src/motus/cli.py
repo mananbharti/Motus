@@ -104,13 +104,18 @@ def _frames(args: argparse.Namespace) -> dict[str, object]:
     from motus.allocator import AllocatorConfig
     from motus.novelty import NoveltyWeights
     from motus.pipeline import frames_for, select
+    from motus.scout import Scout
 
     start = time.perf_counter()
+    scouting = args.picker == "scout"
     config = AllocatorConfig(alpha=args.alpha, within=args.within, tier_by=args.tier_by)
+    if scouting:
+        config = AllocatorConfig(tiers=(args.side, args.side, args.side))
     sel = select(
         args.file,
         args.budget,
-        detail=args.detail,
+        scout=Scout() if scouting else None,
+        detail=args.detail or ("fast" if scouting else "full"),
         mode=args.mode,
         workers=args.workers,
         weights=NoveltyWeights(mv_spread=args.spread_weight),
@@ -238,9 +243,19 @@ def main(argv: list[str] | None = None) -> int:
     f = sub.add_parser("frames", help="choose frames and resolutions, extract them")
     f.add_argument("file")
     f.add_argument("--budget", type=int, default=16, help="frames to choose")
-    f.add_argument("--detail", choices=["fast", "full"], default="full")
+    f.add_argument(
+        "--picker",
+        choices=["scout", "segments"],
+        default="scout",
+        help="scout: look at thumbnails of the likeliest moments (what the MCP server does); "
+        "segments: the master doc's allocator, on codec statistics alone",
+    )
+    f.add_argument("--side", type=int, default=448, help="longer side of a scout's frames")
+    f.add_argument(
+        "--detail", choices=["fast", "full"], help="default: full for segments, fast for scout"
+    )
     f.add_argument("--mode", choices=["raw", "per_type", "per_type_detrended"], default="raw")
-    f.add_argument("--alpha", type=float, default=0.7)
+    f.add_argument("--alpha", type=float, default=0.7, help="segments only, like the next two")
     f.add_argument("--within", choices=["peaks", "stratified", "settled"], default="peaks")
     f.add_argument(
         "--tier-by",

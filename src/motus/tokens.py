@@ -5,6 +5,9 @@ spend one token per cell. ``GridCost`` models that resize (Qwen's ``smart_resize
 side to the nearest multiple, then scale into ``[min_tokens, max_tokens]`` cells while keeping
 the aspect ratio). Constants for a given model and runtime belong with whoever measured them:
 the benchmark calibrates its own against the server's reported prompt tokens.
+
+``VENDORS`` holds the rules that hosted models publish, for budgets given in a model's own
+tokens. They are read from documentation, not measured; the address is with each entry.
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from typing import Protocol
 
 from motus.allocator import Frame
 from motus.frames import fit
@@ -48,6 +52,78 @@ class GridCost:
     def tier_cost(self, width: int, height: int) -> Callable[[int], int]:
         """Tokens for a frame of a ``width x height`` video sent at long side ``tier``."""
         return lambda tier: self.tokens(*fit(width, height, tier))
+
+
+class Cost(Protocol):
+    def tokens(self, width: int, height: int) -> int: ...
+
+
+@dataclass(frozen=True)
+class PatchCost:
+    """Models that cover an image with square patches, partly filled ones included, and shrink
+    it only when it is over a limit."""
+
+    patch: int
+    max_side: int
+    max_patches: int
+    factor: float = 1.0  # tokens billed per patch
+
+    def _patches(self, width: int, height: int) -> tuple[int, int]:
+        return math.ceil(width / self.patch), math.ceil(height / self.patch)
+
+    def _fits(self, width: int, height: int) -> bool:
+        w, h = self._patches(width, height)
+        return max(w, h) * self.patch <= self.max_side and w * h <= self.max_patches
+
+    def tokens(self, width: int, height: int) -> int:
+        if not self._fits(width, height):
+            long, short = max(width, height), min(width, height)
+            lo, hi = 1, long  # the largest size of the same shape that fits
+            while lo + 1 < hi:
+                mid = (lo + hi) // 2
+                fits = self._fits(mid, max(round(mid * short / long), 1))
+                lo, hi = (mid, hi) if fits else (lo, mid)
+            width, height = lo, max(round(lo * short / long), 1)
+        w, h = self._patches(width, height)
+        return math.ceil(w * h * self.factor)
+
+
+@dataclass(frozen=True)
+class TileCost:
+    """Models that shrink an image into a box, then count tiles of 512 pixels."""
+
+    base: int
+    tile: int
+
+    def tokens(self, width: int, height: int) -> int:
+        scale = min(1.0, 2048 / max(width, height))
+        scale = min(scale, 768 / min(width, height)) if min(width, height) * scale > 768 else scale
+        w, h = math.ceil(width * scale / 512 - 1e-9), math.ceil(height * scale / 512 - 1e-9)
+        return self.base + self.tile * w * h
+
+
+@dataclass(frozen=True)
+class FlatCost:
+    """Models that spend the same on every image, whatever its size."""
+
+    each: int
+
+    def tokens(self, width: int, height: int) -> int:
+        return self.each
+
+
+# As documented on 2026-12-22:
+# https://platform.claude.com/docs/en/build-with-claude/vision
+# https://developers.openai.com/api/docs/guides/images-vision
+# https://ai.google.dev/gemini-api/docs/media-resolution
+VENDORS: dict[str, Cost] = {
+    "claude": PatchCost(28, 2576, 4784),  # Claude 4.7 and later
+    "claude-standard": PatchCost(28, 1568, 1568),  # earlier models
+    "gpt": PatchCost(32, 2048, 2500, 1.2),  # GPT-5.2 to GPT-6 at detail "high"
+    "gpt-4o": TileCost(85, 170),  # and GPT-4.1
+    "gemini": FlatCost(1120),  # Gemini 3 at its default media resolution
+    "gemini-low": FlatCost(280),
+}
 
 
 def fit_tokens(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import os
@@ -20,6 +21,7 @@ from mcp.client.stdio import StdioServerParameters
 from PIL import Image
 
 from motus.server import build_server
+from motus.tokens import VENDORS
 from tests.test_pipeline import SUBS
 
 Clip = Callable[[str], Path]
@@ -54,6 +56,18 @@ def error_code(result: types.CallToolResult) -> str:
     return str(body(result)["error"]["code"])
 
 
+def times(result: types.CallToolResult) -> list[float]:
+    assert not result.is_error
+    texts = [c.text for c in result.content if isinstance(c, types.TextContent)]
+    return [float(x[2:-2]) for x in texts if x.startswith("t=")]
+
+
+def images(result: types.CallToolResult) -> list[Image.Image]:
+    found = [c for c in result.content if isinstance(c, types.ImageContent)]
+    assert all(c.mime_type == "image/jpeg" for c in found)
+    return [Image.open(io.BytesIO(base64.b64decode(c.data))) for c in found]
+
+
 @pytest.fixture
 def lesson(clip: Clip, tmp_path: Path) -> Path:
     video = tmp_path / "media" / "lesson.mp4"
@@ -81,7 +95,8 @@ def test_tools_and_instructions(server: Any) -> None:
     assert schemas["index_video"]["required"] == ["path_or_url"]
     detail = schemas["index_video"]["properties"]["detail"]
     assert detail["default"] == "fast" and set(detail["enum"]) == {"fast", "full"}
-    assert schemas["query_frames"]["properties"]["budget"]["default"] == 8
+    query = schemas["query_frames"]["properties"]
+    assert set(query["target_model"]["enum"]) == set(VENDORS)
 
 
 def test_index_overview_frames_transcript(server: Any, lesson: Path) -> None:
@@ -100,25 +115,28 @@ def test_index_overview_frames_transcript(server: Any, lesson: Path) -> None:
     assert any("pasta" in s.get("speech", "") for s in overview["segments"])
 
     r = call(server, "query_frames", {"video_id": vid, "budget": 4})
-    head = body(r)
-    assert head["allocated"] == 4 and len(r.content) == 1 + 2 * 4
-    for k, row in enumerate(head["frames"]):
-        caption, image = r.content[1 + 2 * k], r.content[2 + 2 * k]
-        assert isinstance(caption, types.TextContent) and f"t={row['t']:.3f}" in caption.text
-        assert isinstance(image, types.ImageContent) and image.mime_type == "image/jpeg"
-        import base64
-
-        img = Image.open(io.BytesIO(base64.b64decode(image.data)))
-        assert max(img.size) == min(row["tier"], 320)  # the clip is 320x180
+    first = times(r)
+    assert len(first) == 4 and first == sorted(first)
+    each = 12 * 7  # the clip is 320x180, which is 12 by 7 patches to Claude
+    head = {"video_id": vid, "frames": 4, "image_tokens": {"claude": 4 * each}}
+    assert body(r) == head
+    assert all(max(i.size) == 320 for i in images(r))
+    small = call(server, "query_frames", {"video_id": vid, "budget": 2, "max_side": 160})
+    assert [max(i.size) for i in images(small)] == [160, 160]
 
     paths = body(call(server, "query_frames", {"video_id": vid, "budget": 3, "inline": False}))
-    assert all(Path(f["path"]).is_file() for f in paths["frames"])
-    window = body(
-        call(server, "query_frames", {"video_id": vid, "t0": 5.0, "t1": 8.0, "budget": 3})
-    )
-    assert window["allocated"] == 3 and all(5.0 <= f["t"] <= 8.0 for f in window["frames"])
-    small = call(server, "query_frames", {"video_id": vid, "budget": 2, "max_side": 160})
-    assert all(f["tier"] <= 160 for f in body(small)["frames"])
+    assert all(Path(f["path"]).is_file() and "novelty" in f for f in paths["frames"])
+    window = {"video_id": vid, "t0": 5.0, "t1": 8.0, "budget": 3}
+    got = times(call(server, "query_frames", window))
+    assert len(got) == 3 and all(5.0 <= t <= 8.0 for t in got)
+
+    more = times(call(server, "query_frames", {"video_id": vid, "budget": 4, "seen": first}))
+    assert len(more) == 4 and not set(more) & set(first)
+    afford = {"video_id": vid, "max_tokens": 6 * each + each // 2}
+    assert len(times(call(server, "query_frames", afford))) == 6
+    assert len(times(call(server, "query_frames", {**afford, "budget": 2}))) == 2
+    dearer = call(server, "query_frames", {**afford, "target_model": "gpt-4o"})
+    assert len(times(dearer)) == afford["max_tokens"] // 255
 
     late = body(call(server, "get_transcript", {"video_id": vid, "t0": 5.0}))
     assert late["status"] == "ready" and [c[2][:9] for c in late["cues"]] == [
@@ -144,9 +162,7 @@ def test_analyze_video_one_shot(server: Any, lesson: Path) -> None:
     assert not r.is_error
     head = body(r)
     assert head["overview"]["segments"] and head["speech"]["moments"][0][0] >= 5.0
-    frames = body(r, 1)
-    assert frames["allocated"] == 3 and frames["query"] == "spark plug"
-    assert sum(isinstance(c, types.ImageContent) for c in r.content) == 3
+    assert body(r, 1)["frames"] == len(times(r)) == len(images(r)) == 3
 
 
 def test_structured_errors(server: Any, lesson: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -163,8 +179,9 @@ def test_structured_errors(server: Any, lesson: Path, monkeypatch: pytest.Monkey
         error_code(call(server, "query_frames", {"video_id": vid, "budget": 0}))
         == "invalid_argument"
     )
-    bad_range = {"video_id": vid, "t0": 5.0, "t1": 2.0}
-    assert error_code(call(server, "query_frames", bad_range)) == "invalid_argument"
+    for bad in ({"t0": 5.0, "t1": 2.0}, {"max_side": 8}, {"max_tokens": 10}):
+        r = call(server, "query_frames", {"video_id": vid, **bad})
+        assert error_code(r) == "invalid_argument"
     monkeypatch.setenv("PATH", "")
     url = {"path_or_url": "https://videos.example/talk"}
     assert error_code(call(server, "index_video", url)) == "url_unsupported"

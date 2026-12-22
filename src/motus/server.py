@@ -26,7 +26,9 @@ import mcp_types as types
 from mcp.server.mcpserver import Image, MCPServer
 
 from motus import __version__, errors
+from motus.allocator import AllocatorConfig
 from motus.branding import MCP_SERVER_NAME, PROJECT_NAME
+from motus.frames import fit
 from motus.index import (
     VideoIndex,
     cache_root,
@@ -35,24 +37,31 @@ from motus.index import (
     list_indices,
     load_index,
 )
+from motus.scout import Scout
+from motus.tokens import VENDORS
 from motus.transcript import search
 
-INSTRUCTIONS = f"""{PROJECT_NAME} lets you watch a video within a frame budget. It reads the
-compressed bitstream and the soundtrack on CPU to decide which frames, at which resolution, are
-worth your tokens.
+INSTRUCTIONS = f"""{PROJECT_NAME} lets you watch a video for few tokens. On CPU, it finds the
+moments worth seeing from the compressed file, some thumbnails and the soundtrack, and sends you
+only those frames.
 
 1. index_video(path) once per file (or analyze_video for a one-shot answer). It returns a
    video_id; later calls reuse the cached analysis.
 2. get_video_overview(video_id) before spending frames: segments, sound changes and speech,
    without pixels.
-3. query_frames(video_id, t0, t1, budget) for the moments you need; budget defaults to 8. Pass
-   your question as `query` to weight moments where the speech matches it.
-4. get_transcript / search_moments for what is said.
+3. query_frames(video_id) for a first look at the whole video; budget defaults to 8 frames.
+   Pass your question as `query`: times it names and speech that matches it count.
+4. If that does not settle it, call query_frames again: with t0 and t1 around a moment, with
+   `seen` (the times you have) for other frames, or with a larger max_side for small print.
+5. get_transcript / search_moments for what is said.
 
 Visual claims must cite the frames you fetched, by timestamp. Times are seconds from the start
 of the file."""
 
 DOWNLOAD_TIMEOUT_S = 1800
+SIDE = 448  # longer side of a frame unless the caller wants another
+MOST = 256  # frames in one answer
+Model = Literal["claude", "claude-standard", "gpt", "gpt-4o", "gemini", "gemini-low"]
 P = ParamSpec("P")
 
 
@@ -181,52 +190,62 @@ def _quantile(ix: VideoIndex, q: float) -> float:
 def _frames_payload(
     ix: VideoIndex,
     *,
-    t0: float | None,
-    t1: float | None,
-    budget: int,
-    query: str | None,
-    max_side: int | None,
-    inline: bool,
+    t0: float | None = None,
+    t1: float | None = None,
+    budget: int | None = None,
+    query: str | None = None,
+    max_side: int | None = None,
+    seen: list[float] | None = None,
+    max_tokens: int | None = None,
+    target_model: Model = "claude",
+    inline: bool = True,
 ) -> list[Any]:
-    if budget < 1 or budget > 256:
-        raise errors.invalid_argument("budget", "must be between 1 and 256")
+    """A line of facts, then a time and an image per frame. Everything here costs the reader
+    tokens, so images carry nothing but their time; paths come with the frame's novelty."""
+    if budget is not None and not 1 <= budget <= MOST:
+        raise errors.invalid_argument("budget", f"must be between 1 and {MOST}")
     if t0 is not None and t1 is not None and t1 <= t0:
         raise errors.invalid_argument("t1", "must be greater than t0")
     if max_side is not None and max_side < 32:
         raise errors.invalid_argument("max_side", "must be at least 32 pixels")
+    side = min(max_side or SIDE, ix.long_side)
+    each = VENDORS[target_model].tokens(*fit(*ix.size, side))
+    n = 8 if budget is None else budget
+    if max_tokens is not None:
+        if max_tokens < each:
+            why = f"one frame of {side} px costs {target_model} {each} tokens"
+            raise errors.invalid_argument("max_tokens", why)
+        n = min(max_tokens // each, MOST if budget is None else budget)
     notes: list[str] = []
-    alloc = ix.allocate(budget, t0=t0, t1=t1, query=query, max_side=max_side, notes=notes)
+    alloc = ix.allocate(
+        n,
+        t0=t0,
+        t1=t1,
+        query=query,
+        config=AllocatorConfig(tiers=(side, side, side)),
+        scout=Scout(),
+        seen=seen or (),
+        notes=notes,
+    )
     if not alloc.frames:
-        notes.append("no frames in that time range")
+        notes.append("no frames in that time range" + (" besides those seen" if seen else ""))
     paths = ix.frame_files(alloc.frames)
-    rows = []
-    for k, (f, p) in enumerate(zip(alloc.frames, paths, strict=True)):
-        row: dict[str, Any] = {
-            "frame": k + 1,
-            "t": round(f.t, 3),
-            "tier": f.tier,
-            "novelty": round(f.novelty, 3),
-            "segment": f.segment,
-        }
-        if not inline:
-            row["path"] = str(p)
-        rows.append(row)
-    head = {
+    head: dict[str, Any] = {
         "video_id": ix.video_id,
-        "t0": t0,
-        "t1": t1,
-        "budget": budget,
-        "allocated": len(rows),
-        "query": query,
-        "frames": rows,
-        "notes": notes,
+        "frames": len(paths),
+        "image_tokens": {target_model: each * len(paths)},
     }
+    if notes:
+        head["notes"] = notes
     if not inline:
+        head["frames"] = [
+            {"t": round(f.t, 3), "novelty": round(f.novelty, 3), "path": str(p)}
+            for f, p in zip(alloc.frames, paths, strict=True)
+        ]
         return [json.dumps(head)]
     out: list[Any] = [json.dumps(head)]
-    for row, p in zip(rows, paths, strict=True):
-        out.append(f"frame {row['frame']}: t={row['t']:.3f} s, longer side {row['tier']} px")
-        out.append(Image(data=p.read_bytes(), format="jpeg"))
+    for f, p in zip(alloc.frames, paths, strict=True):
+        out += [f"t={f.t:.3f} s", Image(data=p.read_bytes(), format="jpeg")]
     return out
 
 
@@ -293,20 +312,35 @@ def build_server(cache: str | Path | None = None) -> MCPServer:
         video_id: str,
         t0: float | None = None,
         t1: float | None = None,
-        budget: int = 8,
+        budget: int | None = None,
         query: str | None = None,
         max_side: int | None = None,
+        seen: list[float] | None = None,
+        max_tokens: int | None = None,
+        target_model: Model = "claude",
         inline: bool = True,
     ) -> Any:
         """Frames chosen for the time range [t0, t1] (whole video by default), each with its exact
-        timestamp. budget: how many frames. query: your question, to weight moments where the
-        speech matches it. max_side: cap on each frame's longer side in pixels. inline=False
-        returns file paths instead of images."""
+        timestamp. Brief and unusual moments come first, and no long stretch goes without a frame.
+
+        budget: how many frames (default 8). max_tokens: instead, as many frames as cost at most
+        this many image tokens in target_model. query: your question; times it names and moments
+        where the speech matches it count for more. seen: timestamps you already have, to get
+        other frames. max_side: longer side of the frames in pixels (default 448); raise it, to
+        1280 say, to read small print in a few frames. inline=False: file paths, not images."""
 
         def work() -> list[Any]:
-            ix = load_index(video_id, root)
             return _frames_payload(
-                ix, t0=t0, t1=t1, budget=budget, query=query, max_side=max_side, inline=inline
+                load_index(video_id, root),
+                t0=t0,
+                t1=t1,
+                budget=budget,
+                query=query,
+                max_side=max_side,
+                seen=seen,
+                max_tokens=max_tokens,
+                target_model=target_model,
+                inline=inline,
             )
 
         return await offload(work)
@@ -370,9 +404,7 @@ def build_server(cache: str | Path | None = None) -> MCPServer:
                         "status": "start of transcript" + (" (truncated)" if cut else ""),
                         "text": text[:2000],
                     }
-            frames = _frames_payload(
-                ix, t0=None, t1=None, budget=budget, query=query, max_side=None, inline=True
-            )
+            frames = _frames_payload(ix, budget=budget, query=query)
             head = {"overview": overview, "speech": speech}
             return [json.dumps(head), *frames]
 
