@@ -4,6 +4,7 @@ Video-MME: options come as "A. ..." and the answer as a letter; subtitles are th
 SRT files (data/videomme/subtitles/**/<videoID>.srt). EgoSchema (the public-answer subset):
 options come as "A. ...", the answer as a 0-based index; no subtitles. Screens: synthetic screen
 recordings with brief events, made by ``bench.screens``, which also writes their questions.
+Talks: synthetic recordings of someone talking through numbered pages (``bench.talks``).
 """
 
 from __future__ import annotations
@@ -16,7 +17,8 @@ from pathlib import Path
 from bench.data import datasets
 
 LETTERS = "ABCDE"
-TASKS = ("videomme", "egoschema", "screens")
+MADE = ("screens", "talks")  # synthetic: ``python -m bench.<task>`` makes them
+TASKS = ("videomme", "egoschema", *MADE)
 DURATIONS = ("short", "medium", "long")  # Video-MME's classes: under 2.5 min, 4-15, 30-60
 
 
@@ -55,13 +57,14 @@ def _videos(root: Path, task: str) -> dict[str, Path]:
     return {p.stem: p for p in found}
 
 
-def _screens(root: Path, split: str) -> Loaded:
-    listed = root / "screens" / f"{split}.json"
+def _made(root: Path, task: str, split: str) -> Loaded:
+    listed = root / task / f"{split}.json"
     if not listed.is_file():
-        raise SystemExit(f"{listed} is missing: python -m bench.screens --split {split}")
+        raise SystemExit(f"{listed} is missing: python -m bench.{task} --split {split}")
     rows, missing, total = [], [], 0
     for v in json.loads(listed.read_text()):
-        path = root / "screens" / "videos" / v["file"]
+        path = root / task / "videos" / v["file"]
+        captions = root / task / "subtitles" / f"{v['video']}.srt"
         total += len(v["questions"])
         if not path.is_file():
             missing.append(v["video"])
@@ -70,13 +73,14 @@ def _screens(root: Path, split: str) -> Loaded:
         for q in v["questions"]:
             rows.append(
                 Question(
-                    task="screens",
+                    task=task,
                     qid=q["qid"],
                     video=v["video"],
                     path=path,
                     question=q["question"],
                     options=tuple(q["options"]),
                     answer=q["answer"],
+                    subtitles=captions if captions.is_file() else None,
                     meta=about | {k: f"{q[k]:g}" for k in ("seconds", "t0", "t1")},
                 )
             )
@@ -94,8 +98,8 @@ def load(
         raise ValueError(f"unknown task {task!r}; expected one of {TASKS}")
     if durations is not None and (task != "videomme" or not set(durations) <= set(DURATIONS)):
         raise ValueError(f"durations {list(durations)}: only Video-MME has them, {DURATIONS}")
-    if task == "screens":
-        return _screens(root, split)
+    if task in MADE:
+        return _made(root, task, split)
     wanted = set(_split_ids(task, split))
     df = pd.read_parquet(root / task / "annotations.parquet")
     videos = _videos(root, task)

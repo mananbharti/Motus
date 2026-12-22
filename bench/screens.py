@@ -656,8 +656,13 @@ def make(spec: Spec, folder: Path) -> dict[str, Any]:
     rng = random.Random(spec.name)
     scene = SCENES[spec.kind](rng, spec.minutes * 60, spec.lengths)
     asked = questions(spec, scene, rng)
+    encode(spec, scene, folder / spec.file)
+    return entry(spec, asked)
+
+
+def encode(spec: Spec, scene: Scene, path: Path) -> None:
+    """Paint the scene frame by frame, without sound."""
     encoder, _, options, gop_s = CODECS[spec.codec]
-    path = folder / spec.file
     tmp = path.with_name(f".{os.getpid()}.{path.name}")
     try:
         with av.open(str(tmp), "w") as out:
@@ -682,6 +687,9 @@ def make(spec: Spec, folder: Path) -> dict[str, Any]:
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def entry(spec: Spec, asked: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "video": spec.name,
         "file": spec.file,
