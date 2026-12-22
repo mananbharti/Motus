@@ -221,6 +221,35 @@ def test_parse_answer_egoschema_names() -> None:
     assert prompt.parse_answer("C", options) == "C"
 
 
+def test_spread_tells_luck_from_a_real_difference() -> None:
+    rng = np.random.default_rng(0)
+
+    def rows(rates: list[float], together: bool = False) -> list[dict[str, Any]]:
+        same = {"task": "t", "split": "dev", "subtitles": "none", "match": "tokens", "budget": 8}
+        out = []
+        for i, rate in enumerate(rates):
+            for v in range(40):
+                video_right = rng.random() < rate
+                for q in range(3):
+                    right = video_right if together else bool(rng.random() < rate)
+                    row = {"method": f"m{i}", "video": str(v), "qid": f"{v}-{q}", "correct": right}
+                    out.append(same | row)
+        return out
+
+    (luck,) = score.spread(rows([0.55] * 8), draws=1000)
+    assert luck["methods"] == 8 and luck["n"] == 120 and luck["p"] > 0.05
+    assert luck["lowest"] < 0.55 < luck["highest"]
+    (real,) = score.spread(rows([0.55] * 7 + [0.85]), draws=1000)
+    assert real["p"] < 0.01
+    # A video's answers going right and wrong together spreads the methods out, which is no
+    # evidence of a difference. (In 4,000 simulated cases p <= 0.1 came up 7.6% of the time.)
+    ps = [score.spread(rows([0.55] * 8, together=True), draws=100)[0]["p"] for _ in range(60)]
+    assert np.mean([p <= 0.1 for p in ps]) <= 0.25
+    text = score.spread_text([luck])
+    assert "8 methods from" in text and "120 questions" in text
+    assert score.spread(rows([0.5, 0.6])) == [] and score.spread_text([]) == ""
+
+
 def test_mcnemar_and_cluster_ci() -> None:
     assert score.mcnemar(0, 5) == pytest.approx(0.0625)
     assert score.mcnemar(3, 3) == 1.0

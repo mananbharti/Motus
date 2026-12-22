@@ -8,7 +8,9 @@ questions: the accuracy difference with a paired cluster-bootstrap CI, and McNem
 two-sided test on the discordant pairs. Failed rows (a method erroring on a video) count as
 wrong and are listed. ``p(gold)``, the probability the model gives the right option, moves with
 smaller changes than right or wrong does, so tuning on the dev split looks at it as well; the
-headline number is always accuracy. Writes summary.md and summary.json next to the logs.
+headline number is always accuracy. Under each table stands how often methods that are all the
+same would spread at least as far apart (``spread``): with many methods, the best of them looks
+good by luck alone. Writes summary.md and summary.json next to the logs.
 ``--by`` also prints accuracy within each value of a question's metadata (video length,
 question type, domain).
 """
@@ -138,6 +140,47 @@ def summarize(rows: list[dict[str, Any]], baseline: str = "uniform") -> list[dic
     return out
 
 
+def spread(rows: list[dict[str, Any]], seed: int = 0, draws: int = 5000) -> list[dict[str, Any]]:
+    """Could the methods all be the same? Per condition and budget, the gap between the best and
+    the worst accuracy, and how often it is at least that wide when each video's results are
+    dealt out to the methods at random. Whole videos are dealt, because a method shows most of
+    a video's questions the same frames, so their answers go right and wrong together."""
+    cells: dict[tuple[Any, ...], dict[str, dict[str, dict[str, Any]]]] = defaultdict(dict)
+    for r in rows:
+        if "correct" in r:
+            key = (r["task"], r["split"], r["subtitles"], r["match"], r["budget"])
+            cells[key].setdefault(r["method"], {})[r["qid"]] = r
+    out = []
+    for key, by_method in sorted(cells.items()):
+        shared = sorted(set.intersection(*(set(v) for v in by_method.values())))
+        if len(by_method) < 3 or not shared:
+            continue
+        names = sorted(by_method)
+        videos = sorted({by_method[names[0]][q]["video"] for q in shared})
+        of = np.array([videos.index(by_method[names[0]][q]["video"]) for q in shared])
+        right = np.array([[bool(by_method[m][q]["correct"]) for q in shared] for m in names])
+        per_video = np.stack([right[:, of == v].sum(1) for v in range(len(videos))], axis=1)
+        gap = np.ptp(per_video.sum(1))
+        rng = np.random.default_rng(seed)
+        wide = sum(np.ptp(rng.permuted(per_video, axis=0).sum(1)) >= gap for _ in range(draws))
+        entry = dict(zip(("task", "split", "subtitles", "match", "budget"), key, strict=True))
+        low, high = per_video.sum(1).min() / len(shared), per_video.sum(1).max() / len(shared)
+        entry |= {"methods": len(names), "n": len(shared), "lowest": float(low)}
+        out.append(entry | {"highest": float(high), "p": float((wide + 1) / (draws + 1))})
+    return out
+
+
+def spread_text(found: list[dict[str, Any]]) -> str:
+    lines = ["", "Could the methods all be the same?", ""]
+    for e in found:
+        lines.append(
+            f"- N = {e['budget']} ({e['subtitles']}, {e['match']}): {e['methods']} methods from "
+            f"{100 * e['lowest']:.1f} to {100 * e['highest']:.1f}% on {e['n']} questions. Methods "
+            f"that are all the same spread this far or further {100 * e['p']:.0f}% of the time."
+        )
+    return "\n".join(lines) + "\n" if found else ""
+
+
 def _f(x: float | None, fmt: str) -> str:
     return "-" if x is None or (isinstance(x, float) and math.isnan(x)) else format(x, fmt)
 
@@ -238,7 +281,7 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit("no .jsonl logs found")
     rows = read(files)
     summary = summarize(rows, a.baseline)
-    md = markdown(summary)
+    md = markdown(summary) + spread_text(spread(rows))
     if len(a.runs) == 1 and a.runs[0].is_dir():
         (a.runs[0] / "summary.md").write_text(md)
         (a.runs[0] / "summary.json").write_text(json.dumps(summary, indent=1) + "\n")

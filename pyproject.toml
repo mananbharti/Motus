@@ -70,6 +70,7 @@ extend-immutable-calls = [
 python_version = "3.10"
 strict = true
 files = ["src/motus", "bench"]
+exclude = ["^bench/cache/"]  # working files, not tracked
 
 [[tool.mypy.overrides]]
 module = [
