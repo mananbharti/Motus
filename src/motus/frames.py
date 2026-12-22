@@ -25,6 +25,7 @@ never exceeds the source.
 from __future__ import annotations
 
 import io
+import os
 from collections import deque
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -73,6 +74,9 @@ def fit(width: int, height: int, long_side: int) -> tuple[int, int]:
 
 EPS = 1e-6
 GUARD_S = 0.5
+WORKERS = min(8, os.cpu_count() or 4)  # decoders at once
+LARGE = 1920 * 1088  # pictures of more pixels than this get half as many: each decoder holds a
+# dozen or more of them, 12 MB apiece in 4K
 # Codecs whose streams say which frames nothing else depends on. HEVC says so only within one
 # temporal layer (frames of a higher layer may still need them), and the decoders of VP9 and AV1
 # either ignore the request or fix it when they open.
@@ -224,7 +228,7 @@ def extract(
     path: str | Path,
     requests: list[tuple[float, int]],
     *,
-    workers: int = 4,
+    workers: int = WORKERS,
     reseek_s: float = 3.0,
 ) -> list[ExtractedFrame]:
     """Decode the frames shown at each ``(time_s, tier)`` request; results in request order."""
@@ -234,9 +238,14 @@ def extract(
     if not requests:
         return []
     try:
-        av.open(str(p)).close()
+        with av.open(str(p)) as container:
+            pixels = [
+                s.codec_context.width * s.codec_context.height for s in container.streams.video
+            ]
     except av.error.FFmpegError as e:
         raise errors.unreadable(str(path), str(e)) from e
+    if max(pixels, default=0) > LARGE:
+        workers = (workers + 1) // 2
     ordered = sorted((t, order, tier) for order, (t, tier) in enumerate(requests))
     jobs = [(order, t, tier) for t, order, tier in ordered]
     k = max(1, min(workers, len(jobs)))

@@ -36,7 +36,7 @@ from motus import __version__, errors
 from motus import asr as speech
 from motus.allocator import Allocation, AllocatorConfig, Frame
 from motus.audio import ChangePoint, dedupe
-from motus.frames import extract
+from motus.frames import WORKERS, extract
 from motus.looks import Looks, at, commonness, read_looks
 from motus.packets import read_tier0
 from motus.pipeline import Detail, analyse, choose
@@ -249,7 +249,9 @@ class VideoIndex:
             return None
         return at(looks, commonness(looks, self.duration_s), self.t)
 
-    def frame_files(self, frames: list[Frame], workers: int = 4, quality: int = 85) -> list[Path]:
+    def frame_files(
+        self, frames: list[Frame], workers: int = WORKERS, quality: int = 85
+    ) -> list[Path]:
         """JPEG files for ``frames``, extracting only those not cached yet."""
         folder = self.root / "frames"
         paths = [folder / f"{round(f.t * 1000):010d}_{f.tier}.jpg" for f in frames]

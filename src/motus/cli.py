@@ -126,7 +126,7 @@ def _frames(args: argparse.Namespace) -> dict[str, object]:
         query=args.query,
         query_weight=args.query_weight,
     )
-    images = frames_for(sel, workers=args.workers)
+    images = frames_for(sel)
     out_dir = Path(args.out) if args.out else None
     if out_dir is not None:
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -264,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
         help="rank frames for resolution tiers by novelty (the doc) or by spatial detail",
     )
     f.add_argument("--spread-weight", type=float, default=0.0)
-    f.add_argument("--workers", type=int, default=4)
+    f.add_argument("--workers", type=int, default=4, help="decoders reading motion vectors")
     f.add_argument("--out", help="directory for the images and manifest.json")
     f.add_argument("--format", choices=["JPEG", "PNG", "WEBP"], default="JPEG")
     f.add_argument("--no-audio", action="store_true", help="ignore the soundtrack")

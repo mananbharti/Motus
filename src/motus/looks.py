@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 
-from motus.frames import extract
+from motus.frames import WORKERS, extract
 
 F64 = npt.NDArray[np.float64]
 BOOL = npt.NDArray[np.bool_]
@@ -39,7 +39,9 @@ class Looks:
     elapsed_s: float = 0.0
 
 
-def read_looks(path: str | Path, keyframes_s: F64, *, workers: int = 4, most: int = MOST) -> Looks:
+def read_looks(
+    path: str | Path, keyframes_s: F64, *, workers: int = WORKERS, most: int = MOST
+) -> Looks:
     """Thumbnails of the keyframes shown at ``keyframes_s`` (ascending, on the frame grid)."""
     start = time.perf_counter()
     if keyframes_s.size > most:

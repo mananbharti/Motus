@@ -30,7 +30,7 @@ from motus import asr as speech
 from motus import codecs, errors
 from motus.allocator import Allocation, AllocatorConfig, allocate
 from motus.audio import AudioConfig, AudioSignals, ChangePoint, dedupe, read_audio
-from motus.frames import ExtractedFrame, extract
+from motus.frames import WORKERS, ExtractedFrame, extract
 from motus.motion import MotionStats, align, read_tier1
 from motus.novelty import (
     BytesMode,
@@ -310,7 +310,7 @@ def select(
 
     def look(frames: npt.NDArray[np.int64]) -> npt.NDArray[np.uint8]:
         asked = [(float(a.packets.t[k]), LOOK_SIDE) for k in frames]
-        return np.stack([np.asarray(g.image) for g in extract(a.path, asked, workers=workers)])
+        return np.stack([np.asarray(g.image) for g in extract(a.path, asked)])
 
     allocation = choose(
         a.packets.t,
@@ -352,7 +352,7 @@ def select(
     )
 
 
-def frames_for(selection: Selection, workers: int = 4) -> list[ExtractedFrame]:
+def frames_for(selection: Selection, workers: int = WORKERS) -> list[ExtractedFrame]:
     reqs = [(f.t, f.tier) for f in selection.allocation.frames]
     t = time.perf_counter()
     out = extract(selection.path, reqs, workers=workers)

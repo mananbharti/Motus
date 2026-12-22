@@ -46,7 +46,9 @@ def test_returns_the_exact_frame(clip: Clip, key: str) -> None:
 
 
 @pytest.mark.parametrize("key", list(synth.SPECS))
-def test_shortcuts_never_change_the_picture(clip: Clip, key: str) -> None:
+def test_shortcuts_never_change_the_picture(
+    clip: Clip, key: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Every codec, one frame at a time and all together, against a plain sequential decode."""
     path = clip(key)
     with av.open(str(path)) as c:
@@ -66,6 +68,8 @@ def test_shortcuts_never_change_the_picture(clip: Clip, key: str) -> None:
 
     check(extract(path, [(w, 320) for w in wanted], workers=1))
     check([extract(path, [(w, 320)])[0] for w in wanted])
+    monkeypatch.setattr("motus.frames.LARGE", 0)  # as for 4K: fewer decoders at once
+    check(extract(path, [(w, 320) for w in wanted]))
 
 
 def test_a_skipped_frame_that_stays_on_screen_is_found_again(
