@@ -132,7 +132,7 @@ uv run python -m bench.report bench/results/test-2b-*  # the protocol's question
 ```
 
 Baselines: even sampling (`uniform`), one frame a second (`fps1`), keyframes, FFmpeg's scene
-score and `mpdecimate` (its rule in NumPy, because PyAV's FFmpeg lacks the filter), and the
+score and `mpdecimate` (its rule rebuilt, because PyAV's FFmpeg lacks the filter), and the
 frame pickers of two published tools, rebuilt from their source at a pinned commit
 (`bench/external.py`):
 

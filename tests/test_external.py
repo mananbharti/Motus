@@ -13,7 +13,8 @@ import pytest
 from PIL import Image, ImageDraw
 
 from bench import external as ex
-from bench.methods import ClaudeRealVideo, Keyframes, Request, Videoctx
+from bench import native
+from bench.methods import ClaudeRealVideo, Keyframes, Request, Videoctx, differs
 from motus.frames import extract
 from tests import synth
 from tests.synth import BURST_S, CUTS_S
@@ -60,6 +61,38 @@ def test_shrink_is_a_two_tap_bilinear_resize(w: int, h: int, small: tuple[int, i
     )
     off = np.abs(got - np.asarray(ref).astype(int))
     assert off[1:-1, 1:-1].max() <= 1  # PIL leaves a border where a tap falls outside
+
+
+def test_compiled_loops_and_numpy_agree(monkeypatch: pytest.MonkeyPatch) -> None:
+    if native.loops() is None:
+        pytest.skip("no C compiler")
+    rng = np.random.default_rng(3)
+    for w, h in ((1280, 720), (406, 720), (322, 182), (64, 36)):
+        frames = [
+            av.VideoFrame.from_ndarray(
+                rng.integers(0, most, (h, w, 4), dtype=np.uint8), format="bgra"
+            )
+            for most in (256, 256, 4, 4)  # nearly black pictures have many ties between channels
+        ]
+        compiled = ex.Change(w, h)
+        with monkeypatch.context() as m:
+            m.setattr(native, "loops", lambda: None)
+            plain = ex.Change(w, h)
+        scores = [compiled(f.planes[0]) for f in frames]
+        assert scores == [plain(f.planes[0]) for f in frames] and scores[0] == 0 < scores[1]
+
+    ref = rng.integers(0, 200, (182, 322), dtype=np.uint8)
+    answers = []
+    for level in (0, 3, 5, 6, 7, 30):  # up to this much noise, in part of the picture
+        for rows in (8, 40, 182):
+            cur = ref.copy()
+            cur[:rows] += rng.integers(0, level + 1, (rows, 322), dtype=np.uint8) * 2
+            with monkeypatch.context() as m:
+                m.setattr(native, "loops", lambda: None)
+                expected = differs(cur, ref)
+            assert differs(cur, ref) == expected
+            answers.append(expected)
+    assert 4 < sum(answers) < 14
 
 
 def test_adaptive_cuts_stand_out_from_their_neighbours() -> None:

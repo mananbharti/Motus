@@ -39,6 +39,8 @@ import numpy.typing as npt
 from av.video.reformatter import VideoReformatter
 from PIL import Image
 
+from bench import native
+
 F64 = npt.NDArray[np.float64]
 I32 = npt.NDArray[np.int32]
 I16 = npt.NDArray[np.int16]
@@ -118,12 +120,47 @@ class Scores(NamedTuple):
     duration: float  # of the container
 
 
+class Change:
+    """The detector's difference between each BGRA frame it is given and the one before."""
+
+    def __init__(self, width: int, height: int) -> None:
+        self.shrink = Shrink(width, height)
+        self.first = True
+        self.last: tuple[I32, I32, I32] | None = None
+        self.loops = native.loops()
+        w, h = self.shrink.width, self.shrink.height
+        self.kept = np.zeros((h, w, 3), np.int32)
+        self.tables = [
+            np.ascontiguousarray(a, dtype=np.int32).ctypes.data_as(native.TABLE)
+            for a in (np.concatenate(self.shrink.x), np.concatenate(self.shrink.y), _SDIV, _HDIV)
+        ]
+
+    def __call__(self, plane: Any) -> float:
+        shrink = self.shrink
+        size = 3 * shrink.width * shrink.height
+        if self.loops is not None:
+            total = self.loops.change(
+                np.frombuffer(plane, np.uint8).ctypes.data_as(native.PIXELS),
+                plane.line_size,
+                shrink.width,
+                shrink.height,
+                *self.tables,
+                self.kept.ctypes.data_as(native.TABLE),
+            )
+            first, self.first = self.first, False
+            return 0.0 if first else total / size
+        cur = hsv(shrink(np.frombuffer(plane, np.uint32), plane.line_size // 4))
+        last, self.last = self.last, cur
+        if last is None:
+            return 0.0
+        return sum(float(np.abs(a - b).sum()) for a, b in zip(cur, last, strict=True)) / size
+
+
 def content_scores(path: Path) -> Scores:
     """How much every frame differs from the one before it (0 for the first)."""
     times: list[float] = []
     scores: list[float] = []
-    last: tuple[I32, I32, I32] | None = None
-    shrink: Shrink | None = None
+    change: Change | None = None
     size: tuple[int, int] | None = None
     to_bgra = VideoReformatter()
     with av.open(str(path)) as c:
@@ -135,21 +172,12 @@ def content_scores(path: Path) -> Scores:
         for frame in c.decode(vs):
             if frame.pts is None:
                 continue
-            if size is None or shrink is None:
-                size, shrink = (frame.width, frame.height), Shrink(frame.width, frame.height)
+            if size is None or change is None:
+                size, change = (frame.width, frame.height), Change(frame.width, frame.height)
             elif size != (frame.width, frame.height):
                 continue  # the detector skips frames whose size changes mid-stream
-            plane = to_bgra.reformat(frame, format="bgra").planes[0]
-            small = shrink(np.frombuffer(plane, np.uint32), plane.line_size // 4)
-            cur = hsv(small)
-            change = 0.0
-            if last is not None:
-                change = sum(float(np.abs(a - b).sum()) for a, b in zip(cur, last, strict=True)) / (
-                    3 * cur[0].size
-                )
-            last = cur
+            scores.append(change(to_bgra.reformat(frame, format="bgra").planes[0]))
             times.append(float(frame.pts * frame.time_base) - first)
-            scores.append(change)
     return Scores(np.array(times), np.array(scores), fps, duration)
 
 

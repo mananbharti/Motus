@@ -322,9 +322,17 @@ def numbers(t: Rows) -> dict[str, str]:
             v = versus(t, task, a, b, n) if a != b else None
             if v is not None:
                 out |= _printed(v, f"{task}/{a}/{b}/{n}")
-    for found in families(t).values():
+    for title, found in families(t).items():
         for v, p in zip(found, holm([v.p for v in found]), strict=True):
             out[f"holm/{v.task}/{v.a}/{v.b}/{v.budget}"] = _p(p)
+            if title.startswith("6"):  # whichever layout of speech it was shown
+                method, layout = v.b.split("+")
+                at = f"six/{method}/{v.budget}"
+                out[f"{at}/theirs"], out[f"{at}/layout"] = points(v.acc_b), layout
+                out[f"{at}/diff"] = points(v.delta, True)
+                out[f"{at}/ci"] = f"[{points(v.low, True)}, {points(v.high, True)}]"
+                out[f"{at}/wins"] = f"{v.wins}/{v.losses}"
+                out[f"{at}/p"], out[f"{at}/holm"] = _p(v.p), _p(p)
     price = pooled(t, ("videomme", "egoschema"), OURS, EVEN, (8, 16))
     if price is not None:
         out["pooled/diff"] = points(price.delta, True)

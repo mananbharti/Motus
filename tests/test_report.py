@@ -172,6 +172,8 @@ def test_runs_with_speech_are_kept_apart(
     assert "### Accuracy, % (+speech)" in out and "### Accuracy, % (+context)" in out
     written = tex.read_text()
     assert r"n@8b/heard/acc/talks/scout-320+context/8\endcsname{66.7}" in written
+    assert r"n@8b/heard/six/uniform-320/8/layout\endcsname{speech}" in written
+    assert r"n@8b/heard/six/uniform-320/8/theirs\endcsname{33.3}" in written
     assert r"n@8b/acc/screens/scout-320/8\endcsname{66.7}" in written
     page = readme.read_text()
     assert page.startswith("# T\n") and page.endswith("<!-- results:end -->\nrest\n")

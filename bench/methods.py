@@ -41,7 +41,7 @@ import av
 import av.filter
 import numpy as np
 
-from bench import external
+from bench import external, native
 from bench.tasks import Question
 from motus import asr as speech
 from motus.allocator import AllocatorConfig
@@ -355,6 +355,9 @@ def differs(cur: np.ndarray, ref: np.ndarray, band: int = 16) -> bool:
     if h4 < 2 or w4 < 4:
         return False
     allowed = int((w // 16) * (h // 16) * FRAC)
+    if (loops := native.loops()) is not None:
+        at = [x for a in (cur, ref) for x in (a.ctypes.data_as(native.PIXELS), a.strides[0])]
+        return bool(loops.differs(*at, w, h, HI, LO, allowed))
     changed = 0
     for top in range(0, h4 - 1, band):  # SAD rows top..end-1 need grid rows top..end
         end = min(top + band, h4 - 1)
