@@ -83,7 +83,9 @@ def _git() -> dict[str, Any]:
             ["git", *a], capture_output=True, text=True, check=False
         ).stdout.strip()
 
-    return {"commit": git("rev-parse", "HEAD"), "dirty": bool(git("status", "--porcelain"))}
+    code = ("src", "bench", "pyproject.toml", "uv.lock", ":!bench/results")
+    dirty = bool(git("status", "--porcelain", "--", *code))  # of what a run depends on
+    return {"commit": git("rev-parse", "HEAD"), "dirty": dirty}
 
 
 def _gpu() -> str | None:
