@@ -12,7 +12,7 @@ import pytest
 from PIL import Image
 
 from motus import errors
-from motus.frames import display_size, extract, fit
+from motus.frames import ExtractedFrame, _Reader, display_size, extract, fit
 from motus.packets import read_tier0
 from tests import synth
 
@@ -43,6 +43,53 @@ def test_returns_the_exact_frame(clip: Clip, key: str) -> None:
         assert np.array_equal(arr, reference[i])  # what a sequential decode shows at frame i
         if 72 <= i < 120:  # mid-pan, against the source: the neighbouring frame is far worse
             assert psnr(arr, source[i]) > psnr(arr, source[i + 1]) + 5.0
+
+
+@pytest.mark.parametrize("key", list(synth.SPECS))
+def test_shortcuts_never_change_the_picture(clip: Clip, key: str) -> None:
+    """Every codec, one frame at a time and all together, against a plain sequential decode."""
+    path = clip(key)
+    with av.open(str(path)) as c:
+        start = (c.start_time or 0) / 1e6
+        shown = [(f.time - start, f.to_ndarray(format="rgb24")) for f in c.decode(video=0)]
+    t = np.array([s for s, _ in shown])
+    rng = np.random.default_rng(0)
+    exact = rng.choice(t, 12, replace=False)
+    between = rng.uniform(0, t[-1], 12)
+    wanted = [float(x) for x in np.concatenate([exact, between, t[[0, 48, 96, -1]]])]
+
+    def check(frames: list[ExtractedFrame]) -> None:
+        for want, frame in zip(wanted, frames, strict=True):
+            i = int(np.searchsorted(t, want + 1e-6, side="right")) - 1
+            assert frame.t == pytest.approx(t[i], abs=1e-6)
+            assert np.array_equal(np.asarray(frame.image), shown[i][1])
+
+    check(extract(path, [(w, 320) for w in wanted], workers=1))
+    check([extract(path, [(w, 320)])[0] for w in wanted])
+
+
+def test_a_skipped_frame_that_stays_on_screen_is_found_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In a slideshow a frame shows for longer than the guard, so the one on screen may be one
+    that was skipped on the way: it is noticed and decoded after all."""
+    path = synth.encode(tmp_path / "slides.mp4", synth.X264, fps=1, seconds=40)
+    again: list[float] = []
+    find = _Reader.find
+
+    def spy(self: _Reader, want: float, every: bool = False) -> tuple[float, av.VideoFrame]:
+        if every:
+            again.append(want)
+        return find(self, want, every)
+
+    monkeypatch.setattr(_Reader, "find", spy)
+    reference = [f.to_ndarray(format="rgb24") for f in _decoded(path)]
+    wanted = [i + 0.9 for i in range(1, 39)]
+    got = [extract(path, [(w, 320)])[0] for w in wanted]
+    assert [f.t for f in got] == pytest.approx([float(int(w)) for w in wanted], abs=1e-6)
+    for i, frame in zip(range(1, 39), got, strict=True):
+        assert np.array_equal(np.asarray(frame.image), reference[i])
+    assert again  # it did happen
 
 
 def test_request_order_duplicates_and_tiers(clip: Clip) -> None:
