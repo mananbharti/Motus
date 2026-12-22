@@ -398,6 +398,7 @@ def run(args: argparse.Namespace) -> Path:
                     "pred": pred,
                     "correct": pred == q.answer,
                     "p_gold": round(probs[q.answer], 5) if probs else None,
+                    "p": {k: round(v, 5) for k, v in probs.items()} if probs else None,
                     "prompt_tokens": reply.prompt_tokens,
                     "completion_tokens": reply.completion_tokens,
                     "prompt_ms": reply.prompt_ms,

@@ -366,6 +366,7 @@ def test_run_end_to_end(
         assert r["correct"] == (r["pred"] == r["gold"])
         assert r["prompt_tokens"] == 40 + 30 * len(r["frames"]) and r["vlm_s"] > 0
         assert r["p_gold"] == (0.7 if r["correct"] else 0.2)  # "C" and "D" were not reported
+        assert r["p"][r["gold"]] == r["p_gold"] and sum(r["p"].values()) == pytest.approx(1)
     texts = [
         p["text"]
         for body in FakeVLM.seen
