@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
@@ -146,6 +148,25 @@ def test_sources_in_order(tmp_path: Path) -> None:
     assert given is not None and given.source == "file" and given.cues[0].text.startswith("Hello")
     with pytest.raises(errors.MotusError):
         load_transcript(tmp_path / "nope.mp4")
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="no ffmpeg command")
+def test_subtitles_inside_an_mp4(tmp_path: Path) -> None:
+    srt, video = tmp_path / "a.srt", tmp_path / "movie.mp4"
+    srt.write_text(
+        "1\n00:00:01,000 --> 00:00:03,500\nHello, <i>world</i> & friends\n\n"
+        "2\n00:00:05,250 --> 00:00:07,000\n"
+        "Caf\u00e9 one\n\u0928\u092e\u0938\u094d\u0924\u0947 two\n"
+    )
+    picture = ["-f", "lavfi", "-i", "color=size=64x64:rate=4:duration=8", "-i", str(srt)]
+    kept = ["-c:v", "mpeg4", "-c:s", "mov_text", "-metadata:s:s:0", "language=eng", str(video)]
+    subprocess.run(["ffmpeg", "-loglevel", "error", *picture, *kept], check=True)
+    found = load_transcript(video)
+    assert found is not None and found.origin == "stream 1 (mov_text)" and found.language == "eng"
+    assert [(round(c.t0, 2), round(c.t1, 2), c.text) for c in found.cues] == [
+        (1.0, 3.5, "Hello, world & friends"),
+        (5.25, 7.0, "Caf\u00e9 one \u0928\u092e\u0938\u094d\u0924\u0947 two"),
+    ]
 
 
 def test_no_transcript(clip: Clip) -> None:
