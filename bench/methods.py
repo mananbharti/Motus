@@ -371,7 +371,7 @@ class Motus(Method):
         shares: Shares | None = None,
         larger: float = 0.0,
         scout: Scout | None = None,
-        side: int = DEFAULT_SIDE,
+        side: int | None = None,
     ) -> None:
         self.name = name
         folder = f"motus-{detail}" + (f"-asr-{Path(asr).name}" if asr else "")
@@ -383,7 +383,7 @@ class Motus(Method):
         self.shares = shares
         self.larger = larger  # share of a token budget kept to enlarge the most detailed frames
         self.scout = scout
-        self.side = side  # of a scout's frames, all the same
+        self.side = side  # every frame has this size, instead of the allocator's tiers
         self._index: dict[Path, VideoIndex] = {}
 
     def prepare(self, q: Question) -> None:
@@ -421,8 +421,8 @@ class Motus(Method):
             query = q.question + "\n" + "\n".join(q.options)
         notes: list[str] = []
         budget, config = req.budget, self.config
-        if self.scout is not None:
-            return self._scouted(ix, req, query, use_text)
+        if self.side is not None:
+            return self._one_size(ix, req, self.side, query, use_text)
         ladder = [min(t, max(ix.size)) for t in config.tiers]
         cost = req.model.tier_cost(*ix.size) if req.model is not None else None
         if self.shares is not None and req.token_cap is not None and cost is not None:
@@ -450,13 +450,16 @@ class Motus(Method):
         plan = tuple((f.t, f.tier) for f in frames)
         return Plan(plan, prep, time.perf_counter() - start, tuple(notes))
 
-    def _scouted(self, ix: VideoIndex, req: Request, query: str | None, use_text: bool) -> Plan:
-        """Frames of one size, as many as the budget holds. The thumbnails count as preparation:
-        they are kept, and other questions about the video look at the same ones."""
+    def _one_size(
+        self, ix: VideoIndex, req: Request, side: int, query: str | None, use_text: bool
+    ) -> Plan:
+        """Frames of one size, as many as the budget holds. A scout's thumbnails count as
+        preparation: they are kept, and other questions about the video look at the same ones."""
         n = req.budget
-        if self.side != DEFAULT_SIDE and req.token_cap is not None and req.model is not None:
-            n = max(1, req.token_cap // req.model.tokens(*fit(*ix.size, self.side)))
-        ix.thumbnails(np.zeros(0, dtype=np.int64))  # what earlier sessions looked at
+        if side != DEFAULT_SIDE and req.token_cap is not None and req.model is not None:
+            n = max(1, req.token_cap // req.model.tokens(*fit(*ix.size, side)))
+        if self.scout is not None:
+            ix.thumbnails(np.zeros(0, dtype=np.int64))  # what earlier sessions looked at
         looked, start = ix.thumbs_s, time.perf_counter()
         notes: list[str] = []
         alloc = ix.allocate(
@@ -464,13 +467,13 @@ class Motus(Method):
             query=query,
             use_audio=self.audio,
             use_transcript=use_text,
-            config=AllocatorConfig(tiers=(self.side, self.side, self.side)),
+            config=replace(self.config, tiers=(side, side, side)),
             scout=self.scout,
             notes=notes,
         )
         took = time.perf_counter() - start - (ix.thumbs_s - looked)
         prep = float(ix.meta["timings_s"].get("index", 0.0)) + ix.thumbs_s
-        return Plan(tuple((f.t, self.side) for f in alloc.frames), prep, took, tuple(notes))
+        return Plan(tuple((f.t, side) for f in alloc.frames), prep, took, tuple(notes))
 
 
 SPEECH = "+speech"
@@ -541,6 +544,12 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
         "claude-real-video": lambda: ClaudeRealVideo(cache),
         "motus": lambda: Motus("motus", cache),
         "motus-fast": lambda: Motus("motus-fast", cache, detail="fast"),
+        **{
+            f"motus-fast-{side}": partial(
+                Motus, f"motus-fast-{side}", cache, detail="fast", side=side
+            )
+            for side in (224, 320)
+        },
         "motus-noaudio": lambda: Motus("motus-noaudio", cache, audio=False),
         "motus-noquery": lambda: Motus("motus-noquery", cache, query=False),
         "motus-notext": lambda: Motus("motus-notext", cache, transcript=False),
@@ -573,7 +582,7 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
         "shares-larger": lambda: Motus(
             "shares-larger", cache, detail="fast", shares=Shares(), larger=0.3
         ),
-        "scout": lambda: Motus("scout", cache, detail="fast", scout=Scout()),
+        "scout": lambda: Motus("scout", cache, detail="fast", scout=Scout(), side=DEFAULT_SIDE),
         **{f"scout-{side}": partial(scouting, side) for side in (224, 320, 640)},
         "shares-asr": lambda: Motus(
             "shares-asr", cache, detail="fast", shares=Shares(), asr=ASR_MODEL
