@@ -250,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
         help="scout: look at thumbnails of the likeliest moments (what the MCP server does); "
         "segments: the master doc's allocator, on codec statistics alone",
     )
-    f.add_argument("--side", type=int, default=448, help="longer side of a scout's frames")
+    f.add_argument("--side", type=int, default=320, help="longer side of a scout's frames")
     f.add_argument(
         "--detail", choices=["fast", "full"], help="default: full for segments, fast for scout"
     )

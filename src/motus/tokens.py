@@ -126,6 +126,15 @@ VENDORS: dict[str, Cost] = {
 }
 
 
+def roomiest(cost: Cost, width: int, height: int, side: int, most: int = 768) -> int:
+    """The longest side, up to ``most``, at which a frame of a ``width x height`` video costs no
+    more than at ``side``: prices go in steps, and pixels up to the next step are free."""
+    price = cost.tokens(*fit(width, height, side))
+    larger = range(side + 1, min(most, max(width, height)) + 1)
+    free = (s for s in larger if cost.tokens(*fit(width, height, s)) <= price)
+    return max(free, default=side)
+
+
 def fit_tokens(
     frames: list[Frame],
     cap: int,

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from motus.tokens import VENDORS
+from motus.frames import fit
+from motus.tokens import VENDORS, roomiest
 
 
 @pytest.mark.parametrize(
@@ -28,6 +29,21 @@ def test_claude(size: tuple[int, int], standard: int, high: int) -> None:
 def test_gpt() -> None:
     assert VENDORS["gpt"].tokens(1024, 1024) == 1229
     assert VENDORS["gpt"].tokens(2048, 2048) == 3000
+
+
+def test_pixels_that_cost_nothing_are_used() -> None:
+    hd = (1280, 720)
+    assert roomiest(VENDORS["claude"], *hd, 320) == 336  # 12 patches of 28 pixels
+    assert roomiest(VENDORS["gpt-4o"], *hd, 320) == 512  # one tile
+    assert roomiest(VENDORS["gemini"], *hd, 320) == 768  # any size costs the same
+    assert roomiest(VENDORS["gemini"], 640, 360, 320) == 640  # never larger than the video
+    assert roomiest(VENDORS["gemini"], 320, 180, 320) == 320
+    for name, cost in VENDORS.items():
+        for size in (hd, (720, 1280), (1920, 804), (500, 500)):
+            side = roomiest(cost, *size, 320)
+            assert side >= 320 and cost.tokens(*fit(*size, side)) == cost.tokens(
+                *fit(*size, 320)
+            ), name
 
 
 def test_costs_by_tile_and_by_image() -> None:

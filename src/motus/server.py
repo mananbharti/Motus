@@ -38,7 +38,7 @@ from motus.index import (
     load_index,
 )
 from motus.scout import Scout
-from motus.tokens import VENDORS
+from motus.tokens import VENDORS, roomiest
 from motus.transcript import search
 
 INSTRUCTIONS = f"""{PROJECT_NAME} lets you watch a video for few tokens. On CPU, it finds the
@@ -49,7 +49,7 @@ only those frames.
    video_id; later calls reuse the cached analysis.
 2. get_video_overview(video_id) before spending frames: segments, sound changes and speech,
    without pixels.
-3. query_frames(video_id) for a first look at the whole video; budget defaults to 8 frames.
+3. query_frames(video_id) for a first look at the whole video: 16 small frames by default.
    Pass your question as `query`: times it names and speech that matches it count.
 4. If that does not settle it, call query_frames again: with t0 and t1 around a moment, with
    `seen` (the times you have) for other frames, or with a larger max_side for small print.
@@ -59,7 +59,8 @@ Visual claims must cite the frames you fetched, by timestamp. Times are seconds 
 of the file."""
 
 DOWNLOAD_TIMEOUT_S = 1800
-SIDE = 448  # longer side of a frame unless the caller wants another
+BUDGET = 16  # frames, and
+SIDE = 320  # their longer side unless the caller wants others: as the benchmark tests them
 MOST = 256  # frames in one answer
 Model = Literal["claude", "claude-standard", "gpt", "gpt-4o", "gemini", "gemini-low"]
 P = ParamSpec("P")
@@ -208,9 +209,12 @@ def _frames_payload(
         raise errors.invalid_argument("t1", "must be greater than t0")
     if max_side is not None and max_side < 32:
         raise errors.invalid_argument("max_side", "must be at least 32 pixels")
+    price = VENDORS[target_model]
     side = min(max_side or SIDE, ix.long_side)
-    each = VENDORS[target_model].tokens(*fit(*ix.size, side))
-    n = 8 if budget is None else budget
+    if max_side is None:
+        side = roomiest(price, *ix.size, side)
+    each = price.tokens(*fit(*ix.size, side))
+    n = BUDGET if budget is None else budget
     if max_tokens is not None:
         if max_tokens < each:
             why = f"one frame of {side} px costs {target_model} {each} tokens"
@@ -323,11 +327,12 @@ def build_server(cache: str | Path | None = None) -> MCPServer:
         """Frames chosen for the time range [t0, t1] (whole video by default), each with its exact
         timestamp. Brief and unusual moments come first, and no long stretch goes without a frame.
 
-        budget: how many frames (default 8). max_tokens: instead, as many frames as cost at most
+        budget: how many frames (default 16). max_tokens: instead, as many frames as cost at most
         this many image tokens in target_model. query: your question; times it names and moments
         where the speech matches it count for more. seen: timestamps you already have, to get
-        other frames. max_side: longer side of the frames in pixels (default 448); raise it, to
-        1280 say, to read small print in a few frames. inline=False: file paths, not images."""
+        other frames. max_side: longer side of the frames in pixels (default 320, or more where
+        target_model charges no more for it); raise it, to 1280 say, to read small print in a few
+        frames. inline=False: file paths, not images."""
 
         def work() -> list[Any]:
             return _frames_payload(
@@ -376,7 +381,7 @@ def build_server(cache: str | Path | None = None) -> MCPServer:
     async def analyze_video(
         path_or_url: str,
         query: str | None = None,
-        budget: int = 8,
+        budget: int = BUDGET,
         detail: Literal["fast", "full"] = "fast",
         whisper_model: str = "base",
     ) -> Any:

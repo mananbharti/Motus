@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import anyio
+import av
 import mcp_types as types
 import pytest
 from mcp.client.client import Client
@@ -135,6 +136,7 @@ def test_index_overview_frames_transcript(server: Any, lesson: Path) -> None:
     afford = {"video_id": vid, "max_tokens": 6 * each + each // 2}
     assert len(times(call(server, "query_frames", afford))) == 6
     assert len(times(call(server, "query_frames", {**afford, "budget": 2}))) == 2
+    assert len(times(call(server, "query_frames", {"video_id": vid}))) == 16
     dearer = call(server, "query_frames", {**afford, "target_model": "gpt-4o"})
     assert len(times(dearer)) == afford["max_tokens"] // 255
 
@@ -153,6 +155,28 @@ def test_index_overview_frames_transcript(server: Any, lesson: Path) -> None:
         "deleted": True,
     }
     assert error_code(call(server, "get_video_overview", {"video_id": vid})) == "index_not_found"
+
+
+def test_frames_are_small_unless_more_costs_nothing(server: Any, tmp_path: Path) -> None:
+    video = tmp_path / "wide.mp4"
+    with av.open(str(video), "w") as out:
+        s = out.add_stream("libx264", rate=5)
+        s.codec_context.width, s.codec_context.height = 960, 540
+        s.codec_context.pix_fmt = "yuv420p"
+        for i in range(20):
+            picture = Image.new("RGB", (960, 540), (12 * i, 90, 200 - 9 * i))
+            out.mux(s.encode(av.VideoFrame.from_image(picture)))
+        out.mux(s.encode(None))
+    vid = body(call(server, "index_video", {"path_or_url": str(video)}))["video_id"]
+    for args, side in (
+        ({}, 336),  # Claude counts patches of 28 pixels
+        ({"target_model": "gpt-4o"}, 512),
+        ({"target_model": "gemini"}, 768),
+        ({"target_model": "gemini", "max_side": 200}, 200),
+        ({"max_side": 4000}, 960),
+    ):
+        r = call(server, "query_frames", {"video_id": vid, "budget": 2, **args})
+        assert [max(i.size) for i in images(r)] == [side, side]
 
 
 def test_analyze_video_one_shot(server: Any, lesson: Path) -> None:
