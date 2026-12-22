@@ -214,6 +214,48 @@
   "split": "dev",
   "subtitles": "none",
   "match": "tokens",
+  "method": "motus-fast-320",
+  "budget": 8,
+  "n": 120,
+  "videos": 40,
+  "accuracy": 0.5583333333333333,
+  "p_gold": 0.5416198333333334,
+  "ci": [
+   0.4666666666666667,
+   0.65
+  ],
+  "errors": 0,
+  "unparsed": 0,
+  "frames": 14.025,
+  "visual_tokens": 884.55,
+  "prompt_tokens": 1051.6666666666667,
+  "prep_s_per_video": null,
+  "select_s": null,
+  "extract_s": null,
+  "vlm_s": null,
+  "vs_baseline": {
+   "baseline": "uniform-320",
+   "n": 120,
+   "delta": -0.03333333333333333,
+   "ci": [
+    -0.09166666666666666,
+    0.016666666666666666
+   ],
+   "wins": 6,
+   "losses": 10,
+   "p": 0.454498291015625,
+   "p_gold": -0.022001666666666673,
+   "p_gold_ci": [
+    -0.05355727083333334,
+    0.009127410416666662
+   ]
+  }
+ },
+ {
+  "task": "videomme",
+  "split": "dev",
+  "subtitles": "none",
+  "match": "tokens",
   "method": "motus-fast-v2",
   "budget": 8,
   "n": 120,
@@ -416,6 +458,132 @@
    "p_gold_ci": [
     -0.11956299374999999,
     -0.004908429166666684
+   ]
+  }
+ },
+ {
+  "task": "videomme",
+  "split": "dev",
+  "subtitles": "none",
+  "match": "tokens",
+  "method": "scout",
+  "budget": 8,
+  "n": 120,
+  "videos": 40,
+  "accuracy": 0.5166666666666667,
+  "p_gold": 0.5042905000000001,
+  "ci": [
+   0.425,
+   0.6083333333333333
+  ],
+  "errors": 0,
+  "unparsed": 0,
+  "frames": 8.0,
+  "visual_tokens": 928.8,
+  "prompt_tokens": 1051.7,
+  "prep_s_per_video": null,
+  "select_s": null,
+  "extract_s": null,
+  "vlm_s": null,
+  "vs_baseline": {
+   "baseline": "uniform-320",
+   "n": 120,
+   "delta": -0.075,
+   "ci": [
+    -0.15833333333333333,
+    0.0
+   ],
+   "wins": 6,
+   "losses": 15,
+   "p": 0.0783538818359375,
+   "p_gold": -0.05933100000000001,
+   "p_gold_ci": [
+    -0.10484265625000001,
+    -0.017126181250000008
+   ]
+  }
+ },
+ {
+  "task": "videomme",
+  "split": "dev",
+  "subtitles": "none",
+  "match": "tokens",
+  "method": "scout-224",
+  "budget": 8,
+  "n": 120,
+  "videos": 40,
+  "accuracy": 0.6083333333333333,
+  "p_gold": 0.5495895,
+  "ci": [
+   0.5166666666666667,
+   0.7
+  ],
+  "errors": 0,
+  "unparsed": 0,
+  "frames": 26.05,
+  "visual_tokens": 796.2,
+  "prompt_tokens": 1050.7833333333333,
+  "prep_s_per_video": null,
+  "select_s": null,
+  "extract_s": null,
+  "vlm_s": null,
+  "vs_baseline": {
+   "baseline": "uniform-320",
+   "n": 120,
+   "delta": 0.016666666666666666,
+   "ci": [
+    -0.058333333333333334,
+    0.09166666666666666
+   ],
+   "wins": 10,
+   "losses": 8,
+   "p": 0.8145294189453125,
+   "p_gold": -0.014032000000000005,
+   "p_gold_ci": [
+    -0.05988924375000002,
+    0.03264146666666666
+   ]
+  }
+ },
+ {
+  "task": "videomme",
+  "split": "dev",
+  "subtitles": "none",
+  "match": "tokens",
+  "method": "scout-320",
+  "budget": 8,
+  "n": 120,
+  "videos": 40,
+  "accuracy": 0.575,
+  "p_gold": 0.5494446666666666,
+  "ci": [
+   0.48333333333333334,
+   0.6666666666666666
+  ],
+  "errors": 0,
+  "unparsed": 0,
+  "frames": 14.025,
+  "visual_tokens": 884.55,
+  "prompt_tokens": 1051.4666666666667,
+  "prep_s_per_video": null,
+  "select_s": null,
+  "extract_s": null,
+  "vlm_s": null,
+  "vs_baseline": {
+   "baseline": "uniform-320",
+   "n": 120,
+   "delta": -0.016666666666666666,
+   "ci": [
+    -0.075,
+    0.041666666666666664
+   ],
+   "wins": 5,
+   "losses": 7,
+   "p": 0.7744140625,
+   "p_gold": -0.014176833333333338,
+   "p_gold_ci": [
+    -0.0532723,
+    0.025941068749999973
    ]
   }
  },
@@ -953,6 +1121,48 @@
   "split": "dev",
   "subtitles": "none",
   "match": "tokens",
+  "method": "motus-fast-320",
+  "budget": 16,
+  "n": 120,
+  "videos": 40,
+  "accuracy": 0.6166666666666667,
+  "p_gold": 0.5940310833333334,
+  "ci": [
+   0.5333333333333333,
+   0.7
+  ],
+  "errors": 0,
+  "unparsed": 0,
+  "frames": 28.05,
+  "visual_tokens": 1769.1,
+  "prompt_tokens": 2038.2916666666667,
+  "prep_s_per_video": null,
+  "select_s": null,
+  "extract_s": null,
+  "vlm_s": null,
+  "vs_baseline": {
+   "baseline": "uniform-320",
+   "n": 120,
+   "delta": 0.025,
+   "ci": [
+    -0.05,
+    0.1
+   ],
+   "wins": 11,
+   "losses": 8,
+   "p": 0.6476058959960938,
+   "p_gold": 0.02500591666666667,
+   "p_gold_ci": [
+    -0.01154674791666666,
+    0.06440334791666667
+   ]
+  }
+ },
+ {
+  "task": "videomme",
+  "split": "dev",
+  "subtitles": "none",
+  "match": "tokens",
   "method": "motus-fast-v2",
   "budget": 16,
   "n": 120,
@@ -1155,6 +1365,132 @@
    "p_gold_ci": [
     -0.0378805,
     0.059046695833333294
+   ]
+  }
+ },
+ {
+  "task": "videomme",
+  "split": "dev",
+  "subtitles": "none",
+  "match": "tokens",
+  "method": "scout",
+  "budget": 16,
+  "n": 120,
+  "videos": 40,
+  "accuracy": 0.6083333333333333,
+  "p_gold": 0.57798625,
+  "ci": [
+   0.5166666666666667,
+   0.7
+  ],
+  "errors": 0,
+  "unparsed": 0,
+  "frames": 16.0,
+  "visual_tokens": 1857.6,
+  "prompt_tokens": 2038.8666666666666,
+  "prep_s_per_video": null,
+  "select_s": null,
+  "extract_s": null,
+  "vlm_s": null,
+  "vs_baseline": {
+   "baseline": "uniform-320",
+   "n": 120,
+   "delta": 0.016666666666666666,
+   "ci": [
+    -0.06666666666666667,
+    0.09166666666666666
+   ],
+   "wins": 10,
+   "losses": 8,
+   "p": 0.8145294189453125,
+   "p_gold": 0.008961083333333337,
+   "p_gold_ci": [
+    -0.03907927083333333,
+    0.06029820625000001
+   ]
+  }
+ },
+ {
+  "task": "videomme",
+  "split": "dev",
+  "subtitles": "none",
+  "match": "tokens",
+  "method": "scout-224",
+  "budget": 16,
+  "n": 120,
+  "videos": 40,
+  "accuracy": 0.5833333333333334,
+  "p_gold": 0.55793725,
+  "ci": [
+   0.49166666666666664,
+   0.675
+  ],
+  "errors": 0,
+  "unparsed": 0,
+  "frames": 52.1,
+  "visual_tokens": 1592.4,
+  "prompt_tokens": 2036.8,
+  "prep_s_per_video": null,
+  "select_s": null,
+  "extract_s": null,
+  "vlm_s": null,
+  "vs_baseline": {
+   "baseline": "uniform-320",
+   "n": 120,
+   "delta": -0.008333333333333333,
+   "ci": [
+    -0.08333333333333333,
+    0.06666666666666667
+   ],
+   "wins": 9,
+   "losses": 10,
+   "p": 1.0,
+   "p_gold": -0.011087916666666675,
+   "p_gold_ci": [
+    -0.05042957708333333,
+    0.027129187499999978
+   ]
+  }
+ },
+ {
+  "task": "videomme",
+  "split": "dev",
+  "subtitles": "none",
+  "match": "tokens",
+  "method": "scout-320",
+  "budget": 16,
+  "n": 120,
+  "videos": 40,
+  "accuracy": 0.6083333333333333,
+  "p_gold": 0.5794591666666666,
+  "ci": [
+   0.5166666666666667,
+   0.7
+  ],
+  "errors": 0,
+  "unparsed": 0,
+  "frames": 28.05,
+  "visual_tokens": 1769.1,
+  "prompt_tokens": 2038.2583333333334,
+  "prep_s_per_video": null,
+  "select_s": null,
+  "extract_s": null,
+  "vlm_s": null,
+  "vs_baseline": {
+   "baseline": "uniform-320",
+   "n": 120,
+   "delta": 0.016666666666666666,
+   "ci": [
+    -0.05,
+    0.08333333333333333
+   ],
+   "wins": 9,
+   "losses": 7,
+   "p": 0.803619384765625,
+   "p_gold": 0.010433999999999997,
+   "p_gold_ci": [
+    -0.02852113333333333,
+    0.051894308333333306
    ]
   }
  },
