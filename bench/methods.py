@@ -561,13 +561,15 @@ DEFAULT_LOOKS = 32  # frames asked for when a scout looks at a video ahead of ti
 SPEECH = "+speech"
 WOVEN = "+woven"
 MATCHED = "+matched"
+CONTEXT = "+context"
 
 
 class WithSpeech(Method):
     """Another method's frames, with part of the token cap spent on speech chosen for the
     question. By ``kind``: listed after the frames, woven in between them, or woven and only
     what matches the question, without the speech that ``excerpts`` adds from all over the
-    video. Only for ``--subtitles budgeted``, where ``bench.speech`` carries it out."""
+    video, alone or in its context. Only for ``--subtitles budgeted``, where ``bench.speech``
+    carries it out."""
 
     def __init__(self, inner: Method, kind: str = SPEECH, share: float = 0.4) -> None:
         self.inner, self.kind, self.share = inner, kind, share
@@ -697,7 +699,7 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
     return plain | {
         name + kind: partial(spoken, make, kind)
         for name, make in plain.items()
-        for kind in (SPEECH, WOVEN, MATCHED)
+        for kind in (SPEECH, WOVEN, MATCHED, CONTEXT)
     }
 
 

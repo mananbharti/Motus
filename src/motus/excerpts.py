@@ -48,6 +48,23 @@ def _cut(tr: Transcript, size_s: float) -> list[Window]:
     return [w for w in windows(tr, size_s) if _SOUND_TAG.sub("", w.text).strip()]
 
 
+def _fine(tr: Transcript, size_s: float, budget: int) -> list[Window]:
+    """Windows of ``size_s``, cut shorter when one could use up more than a quarter of the
+    budget."""
+    ws = _cut(tr, size_s)
+    while ws and max(estimate_tokens(w.text) for w in ws) > budget / 4:
+        size_s /= 2
+        finer = _cut(tr, size_s)
+        if len(finer) == len(ws) and size_s < 1:  # single cues already
+            break
+        ws = finer
+    return ws
+
+
+def _excerpt(w: Window, score: float) -> Excerpt:
+    return Excerpt(w.t0, w.t1, " ".join(w.text.split()), round(float(score), 4))
+
+
 def _spread(n: int) -> list[int]:
     """0..n-1 so that every prefix covers the range evenly: the middle first, then the middles
     of the widest gaps left."""
@@ -74,23 +91,15 @@ def excerpts(
     """The windows to show, in time order, costing at most ``budget`` tokens by ``count``.
 
     ``match`` is the most that goes to windows matching ``query``; what they leave over goes to
-    even coverage, and what coverage leaves over to further matches. Windows of ``size_s`` are
-    cut shorter when one of them could use up more than a quarter of the budget.
+    even coverage, and what coverage leaves over to further matches.
     """
-    ws = _cut(tr, size_s)
-    if not ws or budget <= 0:
+    ws = _fine(tr, size_s, budget) if budget > 0 else []
+    if not ws:
         return []
-    while max(estimate_tokens(w.text) for w in ws) > budget / 4:
-        size_s /= 2
-        finer = _cut(tr, size_s)
-        if len(finer) == len(ws) and size_s < 1:  # single cues already
-            break
-        ws = finer
     scores = bm25([w.words for w in ws], tokens(query)) if query else np.zeros(len(ws))
 
     def shown(i: int) -> Excerpt:
-        w: Window = ws[i]
-        return Excerpt(w.t0, w.t1, " ".join(w.text.split()), round(float(scores[i]), 4))
+        return _excerpt(ws[i], scores[i])
 
     cost: dict[int, int] = {}
     taken: set[int] = set()
@@ -123,13 +132,30 @@ def matching(
     budget: int,
     *,
     least: float = 0.5,
+    beside: int = 1,
     count: Callable[[str], int] = estimate_tokens,
+    size_s: float = 10.0,
 ) -> list[Excerpt]:
-    """Only the windows that match ``query`` at least ``least`` times as well as the best one,
-    in time order, best first until ``budget`` is spent; none when nothing matches."""
-    found = [e for e in excerpts(tr, query, budget, match=1.0, count=count) if e.score > 0]
-    best = max((e.score for e in found), default=0.0)
-    return [e for e in found if e.score >= least * best]
+    """The windows that match ``query`` at least ``least`` times as well as the best one, best
+    first until ``budget`` is spent, each with the ``beside`` windows before and after it: the
+    next sentence tells where a subject ends. In time order; none when nothing matches."""
+    ws = _fine(tr, size_s, budget) if budget > 0 else []
+    scores = bm25([w.words for w in ws], tokens(query))
+    best = float(np.max(scores, initial=0.0))
+    taken: set[int] = set()
+    spent = 0
+    for i in np.argsort(-scores, kind="stable"):
+        if scores[i] <= 0 or scores[i] < least * best:
+            break
+        for j in sorted(range(i - beside, i + beside + 1), key=lambda j: abs(j - i)):
+            if j in taken or not 0 <= j < len(ws):
+                continue
+            cost = count(_excerpt(ws[j], scores[j]).line() + "\n")
+            if spent + cost > budget:
+                break
+            taken.add(int(j))
+            spent += cost
+    return [_excerpt(ws[i], scores[i]) for i in sorted(taken)]
 
 
 @dataclass(frozen=True)

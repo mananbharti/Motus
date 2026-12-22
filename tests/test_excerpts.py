@@ -88,9 +88,14 @@ def test_the_estimate_is_close_and_scripts_differ() -> None:
 def test_only_what_matches() -> None:
     rest = " ".join(FILLER[:5])
     tr = talk({23: f"volcano dawn lava {rest}", 30: f"volcano lava {rest}", 35: f"dawn {rest}"})
-    got = matching(tr, "Was there lava from the volcano at dawn?", 1000, count=words)
+    ask = "Was there lava from the volcano at dawn?"
+    got = matching(tr, ask, 1000, beside=0, count=words)
     assert [e.t0 for e in got] == [230.0, 300.0]  # "dawn" alone is less than half as good
     assert [e.t0 for e in matching(tr, "volcano dawn", 10, count=words)] == [230.0]
+    # by default with what is said right before and after, the best match first
+    around = [e.t0 for e in matching(tr, ask, 1000, count=words)]
+    assert around == [220.0, 230.0, 240.0, 290.0, 300.0, 310.0]
+    assert [e.t0 for e in matching(tr, ask, 28, count=words)] == [220.0, 230.0, 240.0]
     assert matching(tr, "zebra", 1000, count=words) == []
 
 
