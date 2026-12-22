@@ -7,6 +7,7 @@ import shutil
 from collections.abc import Callable
 from pathlib import Path
 
+import av
 import numpy as np
 import pytest
 from PIL import Image, ImageDraw
@@ -159,6 +160,21 @@ def test_crv_keeps_what_changed(clip: Clip, tmp_path: Path) -> None:
     (tmp_path / "broken.mp4").write_bytes(path.read_bytes()[:2000])
     with pytest.raises(Exception, match=r"ffmpeg wrote 0 frames|Invalid data|moov atom"):
         ex.crv_frames(tmp_path / "broken.mp4")
+
+
+@needs_ffmpeg
+def test_crv_gets_a_copy_of_what_its_ffmpeg_cannot_decode(clip: Clip, tmp_path: Path) -> None:
+    """Same pictures, same times, same choice; and HEVC works whether ffmpeg decodes it or not."""
+    path, copy = clip("h264_mp4"), tmp_path / "copy.nut"
+    ex.lossless_copy(path, copy)
+    with av.open(str(path)) as a, av.open(str(copy)) as b:
+        pairs = list(zip(a.decode(video=0), b.decode(video=0), strict=True))
+    assert len(pairs) > 100
+    for f, g in pairs:
+        assert f.time == g.time and np.array_equal(f.to_ndarray(), g.to_ndarray())
+    assert ex.crv_frames(copy) == ex.crv_frames(path)
+    kept = ex.crv_frames(clip("hevc_mp4"))
+    assert CUTS_S[0] in kept and CUTS_S[1] in kept
 
 
 def test_budgets_are_thinned_by_each_tools_own_rule(tmp_path: Path) -> None:

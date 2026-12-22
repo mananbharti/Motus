@@ -333,25 +333,51 @@ def _times(log: str) -> list[float]:
     return [max(0.0, int(m) * num / den) for m in re.findall(r"\bpts:\s*(-?\d+)\s", log)]
 
 
+def lossless_copy(path: Path, out: Path) -> None:
+    """The same pictures at the same timestamps, in a codec that every ffmpeg can decode."""
+    with av.open(str(path)) as src, av.open(str(out), "w", format="nut") as dst:
+        stream = src.streams.video[0]
+        stream.thread_type = "AUTO"
+        copy = dst.add_stream("ffv1", rate=stream.average_rate)
+        copy.codec_context.width, copy.codec_context.height = stream.width, stream.height
+        copy.codec_context.pix_fmt = stream.pix_fmt
+        assert stream.time_base is not None
+        copy.codec_context.time_base = copy.time_base = stream.time_base
+        for frame in src.decode(stream):
+            frame.pict_type = av.video.frame.PictureType.NONE
+            dst.mux(copy.encode(frame))
+        dst.mux(copy.encode(None))
+
+
 def crv_candidates(path: Path, out: Path) -> tuple[list[Path], list[float]]:
-    """Run the tool's extraction command, leaving JPEGs in ``out``; the files and their times."""
+    """Run the tool's extraction command, leaving JPEGs in ``out``; the files and their times.
+
+    Some builds of ffmpeg have no decoder for some codecs (Fedora's has none for HEVC). That is
+    no fault of the tool's, so it is then given a lossless copy of the video."""
     with av.open(str(path)) as c:
         rate = c.streams.video[0].average_rate
     every = max(1, round(float(rate or 25.0) * FLOOR_S))
     chain = f"select='gt(scene,{SCENE})+not(mod(n,{every}))',showinfo,scale={WIDTH}:-1"
-    cmd = ["ffmpeg", "-i", str(path), "-vf", chain, "-fps_mode", "vfr", str(out / "raw_%05d.jpg")]
-    cmd += ["-hide_banner", "-loglevel", "info"]
-    done = subprocess.run(
-        cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace"
-    )
+
+    def run(source: Path) -> str:
+        cmd = ["ffmpeg", "-i", str(source), "-vf", chain, "-fps_mode", "vfr"]
+        cmd += [str(out / "raw_%05d.jpg"), "-hide_banner", "-loglevel", "info"]
+        return subprocess.run(
+            cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace"
+        ).stderr
+
+    said = run(path)
+    if "no decoder found" in said:
+        disk = "/var/tmp" if Path("/var/tmp").is_dir() else None  # /tmp may be memory
+        with tempfile.TemporaryDirectory(prefix="motus-copy-", dir=disk) as tmp:
+            copy = Path(tmp) / "copy.nut"
+            lossless_copy(path, copy)
+            said = run(copy)
     files = sorted(out.glob("raw_*.jpg"))
-    times = _times(done.stderr)
+    times = _times(said)
     if not files or len(files) != len(times):
-        tail = "\n".join(done.stderr.strip().splitlines()[-4:])
-        raise RuntimeError(
-            f"ffmpeg wrote {len(files)} frames with {len(times)} times "
-            f"(exit {done.returncode}):\n{tail}"
-        )
+        tail = "\n".join(said.strip().splitlines()[-4:])
+        raise RuntimeError(f"ffmpeg wrote {len(files)} frames with {len(times)} times:\n{tail}")
     return files, times
 
 
