@@ -16,9 +16,10 @@ how the budget was spent.
    every surviving segment then gets exactly one.
 3. Water-fill. Segment mass is the time integral of ``softplus(novelty)`` (novelty is a z-score
    and can be negative), plus ``boundary_bonus_s`` seconds of the curve's median density for each
-   extra boundary inside the segment. Each segment gets at least one frame, the rest in proportion to ``mass ** alpha`` (``alpha=1`` proportional, ``0`` uniform), rounded
-   by largest remainder so the counts sum exactly to the budget, and capped by what fits in the
-   segment at ``min_spacing_s``.
+   extra boundary inside the segment. Each segment gets at least one frame, the rest in proportion
+   to ``mass ** alpha`` (``alpha=1`` proportional, ``0`` uniform), rounded by largest remainder so
+   the counts sum exactly to the budget, and capped by what fits in the segment at
+   ``min_spacing_s``.
 4. Pick frames. ``within="peaks"``: highest-novelty frames at least ``min_spacing_s``
    apart, with the frame at each extra boundary raised by ``boundary_pick_z`` so that where the
    picture is flat, the moment the sound or topic changed is the one shown.
