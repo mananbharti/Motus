@@ -665,4 +665,4 @@ def test_every_signal_is_read_per_slice(clip: Clip, tmp_path: Path) -> None:
     assert said["speech matches question"].tolist() == [0, 0, 1, 1]  # the 5 s of talk around it
     assert said["place named in question"].argmax() == 3
     assert said["novelty (packets)"].argmin() == 0  # the first 3 s are still
-    assert len(said) == 11
+    assert len(said) == 12

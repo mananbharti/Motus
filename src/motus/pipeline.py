@@ -194,6 +194,7 @@ def choose(
     t1: float | None = None,
     config: AllocatorConfig = AllocatorConfig(),
     shares: Shares | None = None,
+    common: F64 | None = None,
     notes: list[str] | None = None,
 ) -> Allocation:
     """Allocate ``budget`` frames within ``[t0, t1]`` from cached signals, by the doc's segments
@@ -219,6 +220,7 @@ def choose(
             keyframe=keyframe,
             eligible=eligible,
             relevance=match,
+            common=common,
             question=query,
             source_long_side=source_long_side,
             spatial=spatial,

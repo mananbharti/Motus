@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -67,6 +68,18 @@ def test_frames_settle_away_from_a_change() -> None:
     calm = times(1, Shares(novelty=0, query=0, place=0), novelty)[0]
     assert abs(calm - 50) >= 1.4 and 25 <= calm <= 75
     assert times(1, Shares(novelty=0, query=0, place=0))[0] == pytest.approx(50, abs=1 / FPS)
+
+
+def test_common_looks_get_fewer_frames_per_second() -> None:
+    chart = (T >= 40) & (T < 50)  # on screen once for a tenth of the time, the face otherwise
+    common = np.where(chart, 0.1, 0.9)
+    some = replace(NONE, rare=0.8)
+    even, rare = times(20, NONE, common=common), times(20, some, common=common)
+    inside = [sum(40 <= t < 50 for t in ts) for ts in (even, rare)]
+    assert inside[0] == 2 and inside[1] in (4, 5)  # three times the rate, minus the even share
+    one_each = replace(NONE, rare=1.0, rare_power=1.0, min_coverage=0.01)
+    assert sum(40 <= t < 50 for t in times(20, one_each, common=common)) == 10  # half for each
+    assert times(20, some) == even  # nothing known about the looks
 
 
 def test_calm_keyframes_are_preferred_because_they_decode_alone() -> None:

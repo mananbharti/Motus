@@ -423,6 +423,8 @@ class Motus(Method):
                 rank = [float(ix.spatial[f.index]) for f in frames]
             frames = fit_tokens(frames, req.token_cap, cost, ladder, rank, fill=True)
         prep = float(ix.meta["timings_s"].get("index", 0.0))
+        if self.shares is not None and self.shares.rare > 0:
+            prep += ix.looks().elapsed_s
         plan = tuple((f.t, f.tier) for f in frames)
         return Plan(plan, prep, time.perf_counter() - start, tuple(notes))
 
@@ -466,8 +468,9 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
     ``shares*`` are candidates for replacing the doc's allocator (:mod:`motus.shares`), on packet
     statistics only. With matched tokens they send as many frames at the smallest tier as the
     budget buys. ``-settle`` is even coverage at calm moments, ``-novelty`` adds a large novelty
-    share and nothing else, ``-nokey`` does without the preference for keyframes, ``-larger``
-    keeps 30% of the tokens to enlarge detailed frames.
+    share and nothing else, ``-rare`` a large share for pictures that are unusual in the video
+    (:mod:`motus.looks`) and nothing else, ``-nokey`` does without the preference for keyframes,
+    ``-larger`` keeps 30% of the tokens to enlarge detailed frames.
 
     ``<any of them>+speech`` spends part of the token cap on speech that matches the question
     (:class:`WithSpeech`).
@@ -506,6 +509,12 @@ def methods(cache: Path) -> dict[str, Callable[[], Method]]:
         ),
         "shares-novelty": lambda: Motus(
             "shares-novelty", cache, detail="fast", shares=Shares(novelty=0.6, query=0, place=0)
+        ),
+        "shares-rare": lambda: Motus(
+            "shares-rare",
+            cache,
+            detail="fast",
+            shares=Shares(novelty=0, rare=0.6, query=0, place=0),
         ),
         "shares-larger": lambda: Motus(
             "shares-larger", cache, detail="fast", shares=Shares(), larger=0.3

@@ -45,6 +45,12 @@ def _per_slice(t: F64, x: F64, edges: F64, how: str = "mean") -> F64:
     return out
 
 
+def _rarity(ix: VideoIndex) -> F64:
+    common = ix.commonness()
+    out: F64 = np.zeros(ix.t.size) if common is None else common**-0.5
+    return out
+
+
 def signals(
     q: Question, fast: VideoIndex, full: VideoIndex | None, tr: Transcript | None, slices: int
 ) -> dict[str, F64]:
@@ -57,6 +63,7 @@ def signals(
         "highest peak": _per_slice(t, novelty, edges, "max"),
         "keyframes": _per_slice(t, fast.key[seen].astype(np.float64), edges, "sum"),
         "spatial detail": _per_slice(t, fast.spatial[seen], edges),
+        "rare picture": _per_slice(t, _rarity(fast)[seen], edges),
         "nearer the middle": -np.abs(np.arange(slices) - (slices - 1) / 2),
         "later": np.arange(slices, dtype=np.float64),
     }

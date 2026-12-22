@@ -4,11 +4,13 @@ A candidate replacement for the segment allocator of the master doc (5.5), not i
 signal is turned into a density over time with mean 1, and the densities are mixed with fixed
 shares; frames then go at equal steps of the mixture's cumulative mass, one per step:
 
-    density(t) = coverage * 1 + novelty * n(t) + query * q(t) + place * p(t)
+    density(t) = coverage * 1 + novelty * n(t) + rare * r(t) + query * q(t) + place * p(t)
 
 - coverage: even in time, whatever the other shares leave over.
 - novelty: ``softplus`` of the bitstream novelty curve, so stretches where the picture keeps
   changing get more frames than still ones.
+- rare: how unusual the picture is for this video (:mod:`motus.looks`), so that a face the
+  video keeps returning to does not take a frame every time.
 - query: how well the speech around each moment matches the question (BM25).
 - place: where in the video the question points ("at the end", "at 12:30"; :func:`places`).
 
@@ -51,14 +53,19 @@ BOOL = npt.NDArray[np.bool_]
 @dataclass(frozen=True)
 class Shares:
     novelty: float = 0.3
+    rare: float = 0.0
     query: float = 0.4
     place: float = 0.4
     min_coverage: float = 0.2  # the other shares are scaled down together to leave this much
     settle_s: float = 0.5  # 0: take the frame in the middle of each step instead
     key_margin: float | None = 0.5  # in novelty units (robust z); None: no keyframe preference
+    # A look that fills a share c of the video gets frames at a rate of c ** -rare_power: at 0.5 a
+    # look seen four times as long gets twice the frames, at 1 the same number.
+    rare_power: float = 0.5
 
     def __post_init__(self) -> None:
-        if min(self.novelty, self.query, self.place) < 0 or not 0 < self.min_coverage <= 1:
+        given = (self.novelty, self.rare, self.query, self.place)
+        if min(given) < 0 or not 0 < self.min_coverage <= 1:
             raise ValueError("shares cannot be negative, and coverage must keep some")
 
 
@@ -74,11 +81,13 @@ def mix(
     shares: Shares,
     relevance: F64 | None = None,
     place: F64 | None = None,
+    common: F64 | None = None,
 ) -> tuple[F64, dict[str, float]]:
     """The density at every frame, and the share each signal really got."""
     dt = np.diff(t, append=t[-1] + (np.median(np.diff(t)) if t.size > 1 else 1.0))
     signals = {
         "novelty": (shares.novelty, softplus(novelty)),
+        "rare": (shares.rare, None if common is None else common**-shares.rare_power),
         "query": (shares.query, relevance),
         "place": (shares.place, place),
     }
@@ -229,6 +238,7 @@ def allocate_shares(
     keyframe: BOOL | None = None,
     eligible: BOOL | None = None,
     relevance: F64 | None = None,
+    common: F64 | None = None,
     question: str | None = None,
     duration: float | None = None,
     source_long_side: int | None = None,
@@ -253,6 +263,7 @@ def allocate_shares(
         shares,
         relevance=None if relevance is None else relevance[idx],
         place=None if question is None else place_density(tt, question, end),
+        common=None if common is None else common[idx],
     )
     key = None if keyframe is None else keyframe[idx]
     picked = place_frames(tt, nv, density, budget, shares.settle_s, key, shares.key_margin)

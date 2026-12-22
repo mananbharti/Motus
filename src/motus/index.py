@@ -36,6 +36,7 @@ from motus import asr as speech
 from motus.allocator import Allocation, AllocatorConfig, Frame
 from motus.audio import ChangePoint, dedupe
 from motus.frames import extract
+from motus.looks import Looks, at, commonness, read_looks
 from motus.pipeline import Detail, analyse, choose
 from motus.shares import Shares
 from motus.transcript import Transcript, load_transcript, semantic_shifts
@@ -170,8 +171,33 @@ class VideoIndex:
             t1=t1,
             config=config,
             shares=shares,
+            common=self.commonness() if shares is not None and shares.rare > 0 else None,
             notes=notes,
         )
+
+    def looks(self) -> Looks:
+        """Thumbnails of the keyframes, read on first use and kept next to the index."""
+        f = self.root / "looks.npz"
+        if f.is_file():
+            try:
+                with np.load(f) as z:
+                    return Looks(z["t"], z["thumbs"], float(z["seconds"]))
+            except (OSError, ValueError, KeyError):
+                pass  # damaged: read them again
+        if not self.source.is_file():
+            raise errors.source_missing(str(self.source), self.video_id)
+        looks = read_looks(self.source, self.t[self.key & ~self.hidden])
+        self.root.mkdir(parents=True, exist_ok=True)
+        _save_arrays(f, t=looks.t, thumbs=looks.thumbs, seconds=np.array(looks.elapsed_s))
+        return looks
+
+    def commonness(self) -> F64 | None:
+        """For every frame, the share of the video that looks like it (:mod:`motus.looks`);
+        None for a video without keyframes."""
+        looks = self.looks()
+        if looks.t.size == 0:
+            return None
+        return at(looks, commonness(looks, self.duration_s), self.t)
 
     def frame_files(self, frames: list[Frame], workers: int = 4, quality: int = 85) -> list[Path]:
         """JPEG files for ``frames``, extracting only those not cached yet."""
@@ -271,18 +297,27 @@ def _load(root: Path, video: str) -> VideoIndex | None:
     return VideoIndex(video, root, meta, t, nov, sp, key, hidden, transcript)
 
 
-def _save(ix: VideoIndex) -> None:
-    ix.root.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=ix.root, prefix=".signals.", suffix=".npz")
+def _save_arrays(path: Path, **arrays: npt.NDArray[Any]) -> None:
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".npz")
     os.close(fd)
     try:
-        np.savez_compressed(
-            tmp, t=ix.t, novelty=ix.novelty, spatial=ix.spatial, key=ix.key, hidden=ix.hidden
-        )
-        os.replace(tmp, ix.root / "signals.npz")
+        np.savez_compressed(tmp, **arrays)  # type: ignore[arg-type]
+        os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def _save(ix: VideoIndex) -> None:
+    ix.root.mkdir(parents=True, exist_ok=True)
+    _save_arrays(
+        ix.root / "signals.npz",
+        t=ix.t,
+        novelty=ix.novelty,
+        spatial=ix.spatial,
+        key=ix.key,
+        hidden=ix.hidden,
+    )
     _write_atomic(ix.root / "index.json", (json.dumps(ix.meta, indent=1) + "\n").encode())
 
 
