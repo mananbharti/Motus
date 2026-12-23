@@ -134,3 +134,20 @@ question alone explains, and so how much any choice of frames could matter.
 **Speed.** Reading the sound took most of the time on long videos and was made faster after the
 freeze. Its result is the same: the change points and pauses of all 72 development videos with
 sound, 18.9 hours, did not change.
+
+## Notes of 23 December 2026
+
+**Interrupted.** The computer was restarted at 20:14 on the 22nd and stayed off until 18:41 on the
+23rd. The runs went on where they had stopped: 8,061 answers were on disk, none of them damaged.
+
+**Seen too early.** Log lines printed after that restart held running totals of right answers for
+some methods, on about 250 questions of Video-MME and 100 of EgoSchema. The design had been frozen
+the evening before. How frames and speech are chosen has not changed since, and will not before
+all results are in.
+
+**Speed, again.** Thumbnails for the first choice are now read while the sound is, not after it.
+The choices stay the same: checked on 15 development videos of Video-MME at six budgets each, and
+by a test.
+
+**Order.** Times are measured before the 8B model is tested, not after, so that a complete set of
+results exists as early as possible.
