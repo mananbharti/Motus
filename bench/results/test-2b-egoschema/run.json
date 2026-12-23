@@ -1,0 +1,350 @@
+{
+ "args": {
+  "task": "egoschema",
+  "split": "test",
+  "backend": "qwen3vl-2b",
+  "methods": [
+   "uniform-320",
+   "fps1-320",
+   "scout-320",
+   "motus-fast-320",
+   "uniform",
+   "scout",
+   "motus-fast"
+  ],
+  "budgets": [
+   8,
+   16
+  ],
+  "subtitles": "none",
+  "subtitled": false,
+  "match": "tokens",
+  "durations": null,
+  "videos": null,
+  "plan_only": false,
+  "ctx": 8192,
+  "server_url": null,
+  "untimed": true,
+  "max_tokens": 16,
+  "name": "test-2b-egoschema",
+  "out": null,
+  "data": "data",
+  "models": "models",
+  "cache": "bench/cache"
+ },
+ "questions": 400,
+ "videos": 400,
+ "split_questions": 400,
+ "missing_videos": [],
+ "motus_version": "0.1.0.dev0",
+ "git": {
+  "commit": "f3e5b169d81874ea980ca5db8c2b76e601f99460",
+  "dirty": false
+ },
+ "python": "3.12.16",
+ "pyav": "19.1.0",
+ "ffmpeg": {
+  "libavutil": "61.19.100",
+  "libavcodec": "63.24.100",
+  "libavformat": "63.16.100",
+  "libavdevice": "63.5.100",
+  "libavfilter": "12.8.100",
+  "libswscale": "10.5.100",
+  "libswresample": "7.6.100"
+ },
+ "ffmpeg_cli": "ffmpeg version 9.0.3 Copyright (c) 2000-2026 the FFmpeg developers",
+ "cpu": "Intel(R) Core(TM) i7-14650HX",
+ "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU, 620.70.06",
+ "token_cost": {
+  "name": "qwen3vl-2b",
+  "cell": 32,
+  "min_tokens": 8,
+  "max_tokens": 2116,
+  "extra": 2
+ },
+ "times": "left out: run untimed",
+ "prep_times": "left out: prepared in parallel",
+ "started": "2026-12-23T13:16:16+00:00",
+ "model_files": [
+  {
+   "repo": "Qwen/Qwen3-VL-2B-Instruct-GGUF",
+   "revision": "52d6c8ffea26cc873ac5ad116f8631268d7eb503",
+   "file": "Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+   "size": 1107409952,
+   "sha256": "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae"
+  },
+  {
+   "repo": "Qwen/Qwen3-VL-2B-Instruct-GGUF",
+   "revision": "52d6c8ffea26cc873ac5ad116f8631268d7eb503",
+   "file": "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf",
+   "size": 445053216,
+   "sha256": "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82"
+  }
+ ],
+ "earlier_runs": [
+  {
+   "args": {
+    "task": "egoschema",
+    "split": "test",
+    "backend": "qwen3vl-2b",
+    "methods": [
+     "uniform-320",
+     "fps1-320",
+     "scout-320",
+     "motus-fast-320",
+     "uniform",
+     "scout",
+     "motus-fast"
+    ],
+    "budgets": [
+     8,
+     16
+    ],
+    "subtitles": "none",
+    "match": "tokens",
+    "durations": null,
+    "videos": null,
+    "plan_only": false,
+    "server_url": null,
+    "untimed": true,
+    "max_tokens": 16,
+    "name": "test-2b-egoschema",
+    "out": null,
+    "data": "data",
+    "models": "models",
+    "cache": "bench/cache"
+   },
+   "questions": 400,
+   "videos": 400,
+   "split_questions": 400,
+   "missing_videos": [],
+   "motus_version": "0.1.0.dev0",
+   "git": {
+    "commit": "dcd76aef06e29a7884459693aef323940fedd84b",
+    "dirty": false
+   },
+   "python": "3.12.16",
+   "pyav": "19.1.0",
+   "ffmpeg": {
+    "libavutil": "61.19.100",
+    "libavcodec": "63.24.100",
+    "libavformat": "63.16.100",
+    "libavdevice": "63.5.100",
+    "libavfilter": "12.8.100",
+    "libswscale": "10.5.100",
+    "libswresample": "7.6.100"
+   },
+   "ffmpeg_cli": "ffmpeg version 9.0.3 Copyright (c) 2000-2026 the FFmpeg developers",
+   "cpu": "Intel(R) Core(TM) i7-14650HX",
+   "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU, 620.70.06",
+   "token_cost": {
+    "name": "qwen3vl-2b",
+    "cell": 32,
+    "min_tokens": 8,
+    "max_tokens": 2116,
+    "extra": 2
+   },
+   "times": "left out: run untimed",
+   "prep_times": "left out: prepared in parallel",
+   "started": "2026-12-22T13:00:06+00:00",
+   "model_files": [
+    {
+     "repo": "Qwen/Qwen3-VL-2B-Instruct-GGUF",
+     "revision": "52d6c8ffea26cc873ac5ad116f8631268d7eb503",
+     "file": "Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+     "size": 1107409952,
+     "sha256": "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae"
+    },
+    {
+     "repo": "Qwen/Qwen3-VL-2B-Instruct-GGUF",
+     "revision": "52d6c8ffea26cc873ac5ad116f8631268d7eb503",
+     "file": "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf",
+     "size": 445053216,
+     "sha256": "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82"
+    }
+   ]
+  },
+  {
+   "args": {
+    "task": "egoschema",
+    "split": "test",
+    "backend": "qwen3vl-2b",
+    "methods": [
+     "uniform-320",
+     "fps1-320",
+     "scout-320",
+     "motus-fast-320",
+     "uniform",
+     "scout",
+     "motus-fast"
+    ],
+    "budgets": [
+     8,
+     16
+    ],
+    "subtitles": "none",
+    "subtitled": false,
+    "match": "tokens",
+    "durations": null,
+    "videos": null,
+    "plan_only": false,
+    "ctx": 8192,
+    "server_url": null,
+    "untimed": true,
+    "max_tokens": 16,
+    "name": "test-2b-egoschema",
+    "out": null,
+    "data": "data",
+    "models": "models",
+    "cache": "bench/cache"
+   },
+   "questions": 400,
+   "videos": 400,
+   "split_questions": 400,
+   "missing_videos": [],
+   "motus_version": "0.1.0.dev0",
+   "git": {
+    "commit": "b6aca52e80caf4347741b254fd5bd3a99d1d217d",
+    "dirty": false
+   },
+   "python": "3.12.16",
+   "pyav": "19.1.0",
+   "ffmpeg": {
+    "libavutil": "61.19.100",
+    "libavcodec": "63.24.100",
+    "libavformat": "63.16.100",
+    "libavdevice": "63.5.100",
+    "libavfilter": "12.8.100",
+    "libswscale": "10.5.100",
+    "libswresample": "7.6.100"
+   },
+   "ffmpeg_cli": "ffmpeg version 9.0.3 Copyright (c) 2000-2026 the FFmpeg developers",
+   "cpu": "Intel(R) Core(TM) i7-14650HX",
+   "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU, 620.70.06",
+   "token_cost": {
+    "name": "qwen3vl-2b",
+    "cell": 32,
+    "min_tokens": 8,
+    "max_tokens": 2116,
+    "extra": 2
+   },
+   "times": "left out: run untimed",
+   "prep_times": "left out: prepared in parallel",
+   "started": "2026-12-22T13:48:13+00:00",
+   "model_files": [
+    {
+     "repo": "Qwen/Qwen3-VL-2B-Instruct-GGUF",
+     "revision": "52d6c8ffea26cc873ac5ad116f8631268d7eb503",
+     "file": "Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+     "size": 1107409952,
+     "sha256": "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae"
+    },
+    {
+     "repo": "Qwen/Qwen3-VL-2B-Instruct-GGUF",
+     "revision": "52d6c8ffea26cc873ac5ad116f8631268d7eb503",
+     "file": "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf",
+     "size": 445053216,
+     "sha256": "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82"
+    }
+   ],
+   "server_devices": [
+    "CUDA0: NVIDIA GeForce RTX 4060 Laptop GPU (7857 MiB, 4786 MiB free)"
+   ]
+  },
+  {
+   "args": {
+    "task": "egoschema",
+    "split": "test",
+    "backend": "qwen3vl-2b",
+    "methods": [
+     "uniform-320",
+     "fps1-320",
+     "scout-320",
+     "motus-fast-320",
+     "uniform",
+     "scout",
+     "motus-fast"
+    ],
+    "budgets": [
+     8,
+     16
+    ],
+    "subtitles": "none",
+    "subtitled": false,
+    "match": "tokens",
+    "durations": null,
+    "videos": null,
+    "plan_only": false,
+    "ctx": 8192,
+    "server_url": null,
+    "untimed": true,
+    "max_tokens": 16,
+    "name": "test-2b-egoschema",
+    "out": null,
+    "data": "data",
+    "models": "models",
+    "cache": "bench/cache"
+   },
+   "questions": 400,
+   "videos": 400,
+   "split_questions": 400,
+   "missing_videos": [],
+   "motus_version": "0.1.0.dev0",
+   "git": {
+    "commit": "f8f9cd02e3fb5578c3e7aa4139189e7e974ce64f",
+    "dirty": false
+   },
+   "python": "3.12.16",
+   "pyav": "19.1.0",
+   "ffmpeg": {
+    "libavutil": "61.19.100",
+    "libavcodec": "63.24.100",
+    "libavformat": "63.16.100",
+    "libavdevice": "63.5.100",
+    "libavfilter": "12.8.100",
+    "libswscale": "10.5.100",
+    "libswresample": "7.6.100"
+   },
+   "ffmpeg_cli": "ffmpeg version 9.0.3 Copyright (c) 2000-2026 the FFmpeg developers",
+   "cpu": "Intel(R) Core(TM) i7-14650HX",
+   "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU, 620.70.06",
+   "token_cost": {
+    "name": "qwen3vl-2b",
+    "cell": 32,
+    "min_tokens": 8,
+    "max_tokens": 2116,
+    "extra": 2
+   },
+   "times": "left out: run untimed",
+   "prep_times": "left out: prepared in parallel",
+   "started": "2026-12-22T13:59:27+00:00",
+   "model_files": [
+    {
+     "repo": "Qwen/Qwen3-VL-2B-Instruct-GGUF",
+     "revision": "52d6c8ffea26cc873ac5ad116f8631268d7eb503",
+     "file": "Qwen3VL-2B-Instruct-Q4_K_M.gguf",
+     "size": 1107409952,
+     "sha256": "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae"
+    },
+    {
+     "repo": "Qwen/Qwen3-VL-2B-Instruct-GGUF",
+     "revision": "52d6c8ffea26cc873ac5ad116f8631268d7eb503",
+     "file": "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf",
+     "size": 445053216,
+     "sha256": "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82"
+    }
+   ],
+   "server_devices": [
+    "CUDA0: NVIDIA GeForce RTX 4060 Laptop GPU (7857 MiB, 7756 MiB free)"
+   ]
+  }
+ ],
+ "server_devices": [
+  "CUDA0: NVIDIA GeForce RTX 4060 Laptop GPU (7857 MiB, 7702 MiB free)"
+ ],
+ "warm_up_s": [
+  2.393,
+  2.132
+ ],
+ "finished": "2026-12-23T14:55:44+00:00"
+}
