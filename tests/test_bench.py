@@ -7,6 +7,7 @@ import itertools
 import json
 import math
 import operator
+import os
 import shutil
 import threading
 from collections.abc import Callable, Iterator
@@ -609,6 +610,7 @@ def test_model_server_keeps_no_old_prompts_in_ram(
     assert cmd[cmd.index("--parallel") + 1] == "1"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in is a shell script")
 def test_llama_server_choice_prefers_a_gpu(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from bench import vlm
 

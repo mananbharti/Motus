@@ -269,6 +269,7 @@ shutil.copy({clip!r}, out.parent / "video.mp4")
 """
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in for yt-dlp is a script")
 def test_urls_through_ytdlp(
     server: Any, clip: Clip, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -292,7 +293,7 @@ def test_urls_through_ytdlp(
 
 
 def test_stdio_entry_point(tmp_path: Path) -> None:
-    exe = Path(sys.executable).with_name("motus-mcp")
+    exe = Path(sys.executable).with_name("motus-mcp.exe" if os.name == "nt" else "motus-mcp")
     assert exe.is_file(), "install the package (uv sync) to get the motus-mcp script"
     params = StdioServerParameters(
         command=str(exe), env={**os.environ, "MOTUS_CACHE": str(tmp_path / "cache")}
