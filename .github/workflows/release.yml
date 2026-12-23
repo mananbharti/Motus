@@ -1,4 +1,5 @@
 # Publishes a version when its tag is pushed: git tag v0.1.0 && git push origin v0.1.0
+# To PyPI, to GitHub's releases with the version's part of CHANGELOG.md, and to npm.
 #
 # No password or token is stored here. PyPI and npm trust this file in this repository, and that is
 # set up once on their side:
@@ -60,6 +61,30 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github:
+    needs: pypi
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to create the release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - name: Release with the notes from the changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '$1 == "##" {on = ($2 == v); next} on' CHANGELOG.md > notes.md
+          grep -q . notes.md # a version without a word about it is a mistake
+          case "$version" in *[a-z]*) kind=--prerelease ;; *) kind=--latest ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag "$kind" \
+            --title "$version" --notes-file notes.md
 
   npm:
     needs: pypi # the launcher starts the version that has just gone up
