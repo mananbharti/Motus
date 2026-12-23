@@ -34,7 +34,14 @@ is worth an issue by itself.
 
 ## A better picker, in a few lines of JavaScript
 
-The website runs your function in the browser. The same judge runs on your machine:
+The project's website, which isn't online yet, runs your function in the browser and shows what it
+catches. Start it on your machine, then open http://localhost:8787/#developers:
+
+```bash
+node site/dev.mjs 8787
+```
+
+The same judge works on the command line:
 
 ```bash
 node site/judge.mjs site/public/pickers/best.js

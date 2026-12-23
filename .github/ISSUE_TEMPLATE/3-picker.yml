@@ -6,12 +6,12 @@ body:
     id: code
     attributes:
       label: Your function
-      description: As in the challenge on the website, or a method for `bench/methods.py`.
+      description: Like those in `site/public/pickers`, or a method for `bench/methods.py`.
       render: js
     validations: { required: true }
   - type: textarea
     id: score
     attributes:
       label: What it catches, and why it works
-      description: The output of `node site/judge.mjs YOUR-FILE`, or what the website said.
+      description: The output of `node site/judge.mjs YOUR-FILE`, or what the page said.
     validations: { required: true }

@@ -14,5 +14,5 @@ First version.
 - Token budgets in the target model's own prices, from published rules or from measurement.
 - Benchmark on Video-MME, EgoSchema and synthetic recordings with even sampling, FFmpeg recipes
   and the frame pickers of two published tools, at equal tokens.
-- Website with a waitlist, a demo that runs MOTUS on your own video in the browser, and a
-  challenge: write a better frame picker (`site/`).
+- Website (`site/`, not online yet) with a waitlist, a demo that runs MOTUS on your own video in the
+  browser, and a challenge: write a better frame picker.
