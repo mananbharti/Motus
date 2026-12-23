@@ -39,7 +39,10 @@
 
   <section class="act hero on">
     <p class="word" id="word" aria-hidden="true">MOTUS</p>
-    <div class="speller" id="speller"><button type="button" class="link">Make it spell something else</button></div>
+    <div class="under">
+      <button type="button" class="link play" id="play">Play the film</button>
+      <div class="speller" id="speller"><button type="button" class="link">Make it spell something else</button></div>
+    </div>
     <div class="pitch">
       <h1>This word is 3,600 frames of video. An AI needs eight.</h1>
       <div>
@@ -90,7 +93,7 @@
 
   <section class="act end">
     <h2>Eight frames. There it is.</h2>
-    <p>672 tokens with Claude. All 3,600 frames would take 302,400.</p>
+    <p class="cost"><span>672 tokens with Claude.</span> All 3,600 frames would take 302,400.</p>
     <div class="sheet" id="sheet">
       <figure><img src="film/motus-0.webp" width="640" height="360" alt="The shop's home page"><figcaption>0:03</figcaption></figure>
       <figure><img src="film/motus-1.webp" width="640" height="360" alt="The lamp's page"><figcaption>0:28</figcaption></figure>
@@ -108,9 +111,9 @@
 <section class="part" id="game" data-tone="light">
   <div class="beside">
     <div>
-      <h2>Your turn. You get eight looks.</h2>
+      <h2>Your turn. Eight looks.</h2>
       <p class="lead">Somewhere in these two minutes a payment fails. The message stays for one second. Which order was it?</p>
-      <p class="told" role="status">Eight looks. Pick a spot on the line.</p>
+      <p class="told" role="status">Pick a spot on the line.</p>
       <button type="button" class="more">Show me the file's sizes</button>
     </div>
     <figure class="screen">
@@ -206,11 +209,11 @@ budget: 8</code></pre></div>
   <h2>Questions</h2>
   <div class="faq">
     <details><summary>Does my video leave my computer?</summary><p>MOTUS runs on your machine and doesn't send your video anywhere. The frames it picks go to whatever model your agent uses, like any picture you would attach.</p></details>
-    <details><summary>Do I need a graphics card?</summary><p>No. It runs on the processor. So far it is tested on one laptop with Linux; macOS and Windows come next.</p></details>
+    <details><summary>Do I need a graphics card?</summary><p>No. It runs on the processor. So far it has only been tested on one laptop with Linux, not on macOS or Windows.</p></details>
     <details><summary>Which videos does it read?</summary><p>MP4, MOV, WebM and MKV with H.264, HEVC, VP9 or AV1, among others. It brings its own decoder.</p></details>
     <details><summary>What will it cost?</summary><p>Nothing. MOTUS will be open source under the MIT licence. You pay for your model, as you do now, only for fewer pictures.</p></details>
     <details><summary>When is it out?</summary><p>When the last tests are done and written up. There is no date yet. Everyone on the list gets one email that day.</p></details>
-    <details><summary>What happens to my email address?</summary><p>It sits in a small database at Cloudflare together with the time you signed up, the sentence you agreed to and, if you followed a special link, which one. No tracking, no cookies, no newsletter. You can take yourself off with one click, here or in the email.</p></details>
+    <details><summary>What happens to my email address?</summary><p>It sits in a small database at Cloudflare together with the time you signed up, the sentence you agreed to and, if you followed a special link, which one. No tracking, no cookies, no newsletter. You can take yourself off with one click in the browser you signed up with.</p></details>
     <details><summary>Is this a new idea?</summary><p>Parts of it are not. <a href="https://arxiv.org/abs/2602.13191">CoPE-VideoLM</a> feeds a video's own compression data to a model, and <a href="https://arxiv.org/abs/2611.36681">CodecSelect</a> chooses frames by it. To our knowledge, MOTUS is the first to put it all together for agents: sizes first, then a few looks, with sound and speech, for any model, without a graphics card.</p></details>
     <details><summary>Is it related to the Motus world model?</summary><p>No. <a href="https://github.com/thu-ml/Motus">thu-ml/Motus</a> is a robotics project that happens to share the name.</p></details>
   </div>

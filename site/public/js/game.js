@@ -77,7 +77,7 @@ async function again() {
   box.classList.remove("won");
   spots.replaceChildren();
   box.classList.toggle("helped", round === 2);
-  tell(round === 2 ? "Eight more looks. The bars show how much the file spends on each moment. Try the tall ones." : "Eight looks. Pick a spot on the line.");
+  tell(round === 2 ? "Eight more looks. The bars show how much the file spends on each moment. Try the tall ones." : "Pick a spot on the line.");
   if (round === 2) {
     data ??= await sizes(await (await fetch("film/alerts.mp4")).blob());
     high ??= weights(data, 1);

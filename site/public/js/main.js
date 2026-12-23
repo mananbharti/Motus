@@ -8,6 +8,7 @@ const root = document.documentElement;
 const $ = (id) => document.getElementById(id);
 const clamp = (x) => Math.min(1, Math.max(0, x));
 const LAST = 5.7; // the acts are numbered 0 to 5, and the last one is held a little longer
+const NAME = "MOTUS";
 const RESTING = { block: 0, lower: 0, even: 0, sky: 0, look: 0, keep: 0, pick: 0, lit: 0 };
 
 const load = (src) =>
@@ -61,8 +62,16 @@ async function start() {
   const show = new Reel(canvas, film, { frames, slit, start: begin, motus, even });
   const acts = [...document.querySelectorAll(".act")];
 
+  // the word: the name, or what a link brings along (?say=hi+sam)
+  const own = (text) => {
+    const said = (text ?? "").trim().slice(0, 22).toUpperCase(), fine = /[\p{L}\p{N}]/u.test(said);
+    root.classList.toggle("own", fine && said !== NAME); // then the bar says whose page it is
+    return fine ? said : NAME;
+  };
+  let word = own(new URLSearchParams(location.search).get("say"));
+
   // where things go on the page
-  let here = stage, box = "", word = "MOTUS";
+  let here = stage, box = "";
   const rects = (id, what) => [...$(id).querySelectorAll(what)].map((e) => e.getBoundingClientRect());
   function fit(anew = false) {
     const r = canvas.getBoundingClientRect(), now = `${r.width}x${r.height}@${show.sharp}`;
@@ -148,6 +157,30 @@ async function start() {
   }
   acts.forEach((a) => (a.inert = !a.classList.contains("on")));
 
+  // the film by itself, until the visitor takes over: [seconds to get there, act, seconds to read it]
+  const FILM = [[2.2, 1, 3.2], [2.4, 2, 3.6], [2.2, 3, 4.2], [2.2, 4, 3.4], [2.6, 5.4, 0]];
+  let playing = false;
+  function play() {
+    const r = reel.getBoundingClientRect(), top = scrollY + r.top, act = (r.height - stage.offsetHeight) / LAST;
+    const begun = performance.now() / 1000, from = target();
+    playing = true;
+    const next = (ms) => {
+      if (!playing) return;
+      let t = ms / 1000 - begun, a = from;
+      for (const [go, to, stay] of FILM) {
+        a += (to - a) * ease(t / go);
+        if ((t -= go) < 0 || (t -= stay) < 0) break;
+      }
+      scrollTo({ top: top + a * act, behavior: "instant" });
+      if (t < 0) requestAnimationFrame(next);
+      else playing = false;
+    };
+    requestAnimationFrame(next);
+  }
+  $("play").addEventListener("click", play);
+  for (const e of ["wheel", "touchstart", "pointerdown", "keydown"])
+    addEventListener(e, () => (playing = false), { passive: true, capture: true });
+
   // as many pixels as the machine can keep up with
   let took = 0, count = -40;
   function pace(dt) {
@@ -219,18 +252,40 @@ async function start() {
   // words of one's own
   const speller = $("speller");
   speller.firstElementChild.addEventListener("click", () => {
-    speller.innerHTML = '<label class="unseen" for="own">A word or two</label><input id="own" maxlength="22" autocomplete="off" spellcheck="false" placeholder="Type a word or two"><button type="button" class="link">Save as a picture</button>';
-    const [input, save] = [speller.querySelector("input"), speller.querySelector("button")];
+    speller.innerHTML = '<label class="unseen" for="own">A word or two</label><input id="own" maxlength="22" autocomplete="off" spellcheck="false" placeholder="Type a word or two">';
+    const input = speller.querySelector("input");
+    const link = () => `${location.origin}/${word === NAME ? "" : `?${new URLSearchParams({ say: word.toLowerCase() })}`}`;
+    const offer = (name, act) => {
+      const b = Object.assign(document.createElement("button"), { type: "button", className: "link", textContent: name });
+      b.addEventListener("click", () => act(b));
+      speller.append(b);
+    };
+    const copy = async (b) => {
+      try {
+        await navigator.clipboard.writeText(link());
+        const before = b.textContent;
+        b.textContent = "Copied";
+        setTimeout(() => (b.textContent = before), 1600);
+      } catch { // not allowed: at least show it
+        [input.maxLength, input.value] = [200, link()];
+        input.select();
+      }
+    };
+    const phone = matchMedia("(pointer: coarse)").matches;
+    if (phone && navigator.share) offer("Share it", () => picture(show, word, link()));
+    else {
+      if (!phone) offer("Save as a picture", () => picture(show, word));
+      offer("Copy a link to it", copy);
+    }
     let wait;
     input.addEventListener("input", () => {
       clearTimeout(wait);
-      wait = setTimeout(() => show.write((word = input.value.trim().toUpperCase() || "MOTUS")), 160);
+      wait = setTimeout(() => show.write((word = own(input.value))), 160);
     });
     input.focus();
-    save.addEventListener("click", () => picture(show, word));
   });
   addEventListener("waitlist", (e) => {
-    word = e.detail === "joined" ? "YOU'RE IN" : "MOTUS";
+    word = e.detail === "joined" ? "YOU'RE IN" : NAME;
     fit(true); // the form has made way for something taller, or come back
     show.write(word);
     if (here === stage && s > 0.4) return;
@@ -250,8 +305,8 @@ function quiet(show) {
   return best - (length >> 1);
 }
 
-/** The word as it stands, as a picture to keep. */
-function picture(show, word) {
+/** The word as it stands, as a picture to keep, or to share with a link. */
+function picture(show, word, link) {
   const { canvas, box, places } = show, r = places.word, k = canvas.width / box.width;
   const out = document.createElement("canvas");
   [out.width, out.height] = [1600, 900];
@@ -267,7 +322,7 @@ function picture(show, word) {
   g.textAlign = "right";
   g.font = '500 30px "Red Hat Text"';
   g.fillText(location.host, 1510, 800);
-  out.toBlob((blob) => keep(blob, `motus-${word.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-")}.png`));
+  out.toBlob((blob) => keep(blob, `motus-${word.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-")}.png`, link));
 }
 
 // the game and the demo, once they are near
