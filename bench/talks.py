@@ -29,7 +29,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any
+from typing import Any, cast
 
 import av
 import numpy as np
@@ -222,7 +222,7 @@ def add_sound(silent: Path, track: Any, path: Path) -> None:
             packets = (p for p in src.demux(video) if p.dts is not None)
             held = next(packets, None)
             for i in range(0, track.size, RATE):  # a second at a time, video first
-                while held is not None and float(held.dts * held.time_base) <= i / RATE:
+                while held is not None and float(cast(int, held.dts) * held.time_base) <= i / RATE:
                     held.stream = copy
                     out.mux(held)
                     held = next(packets, None)

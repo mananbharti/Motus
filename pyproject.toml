@@ -69,7 +69,7 @@ extend-immutable-calls = [
 ]
 
 [tool.mypy]
-python_version = "3.10"  # newer ones bring other stubs of PyAV: to be raised after the held-out test
+python_version = "3.11"
 strict = true
 files = ["src/motus", "bench"]
 exclude = ["^bench/cache/"]  # working files, not tracked

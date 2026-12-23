@@ -31,7 +31,7 @@ import tempfile
 from collections import deque
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 
 import av
 import numpy as np
@@ -368,7 +368,7 @@ def lossless_copy(path: Path, out: Path) -> None:
         stream.thread_type = "AUTO"
         copy = dst.add_stream("ffv1", rate=stream.average_rate)
         copy.codec_context.width, copy.codec_context.height = stream.width, stream.height
-        copy.codec_context.pix_fmt = stream.pix_fmt
+        copy.codec_context.pix_fmt = cast(str, stream.pix_fmt)
         assert stream.time_base is not None
         copy.codec_context.time_base = copy.time_base = stream.time_base
         for frame in src.decode(stream):

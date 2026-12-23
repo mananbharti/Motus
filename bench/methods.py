@@ -35,7 +35,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import av
 import av.filter
@@ -402,7 +402,7 @@ class Mpdecimate(Scanned):
                 ):
                     continue  # a near-duplicate of the last kept frame
                 ref = [p.copy() for p in planes]
-                kept.append(float(frame.pts * frame.time_base) - origin)
+                kept.append(float(cast(int, frame.pts) * frame.time_base) - origin)
         return kept
 
 

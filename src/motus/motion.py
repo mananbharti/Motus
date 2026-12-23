@@ -36,6 +36,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
+from typing import Any, cast
 
 import av
 import av.sidedata.sidedata as sd
@@ -226,7 +227,7 @@ def _decode(
     with av.open(str(path)) as container:
         vs = next(s for s in container.streams.video if not _is_cover_art(s))
         cc = vs.codec_context
-        cc.options = options
+        cc.options = cast(Any, options)
         cc.thread_type = "SLICE"  # never FRAME: see the module docstring
         cc.thread_count = 1
         tb = float(_rational(vs.time_base))
