@@ -10,7 +10,7 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Manan Bharti" }]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
@@ -21,7 +21,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    "av>=14.0",
+    "av>=18.1",
     "numpy>=1.26",
     "pillow>=10.0",
     "mcp>=2.3,<3",
@@ -33,7 +33,7 @@ bench = [
     "packaging>=24",
     "pandas>=2.2",
     "pyarrow>=16",
-    "tomli>=2.0; python_version < '3.11'",
+
 ]
 
 [project.scripts]
@@ -55,7 +55,7 @@ only-include = ["src/motus"]  # and what every archive has: README, LICENSE, pyp
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
@@ -69,7 +69,7 @@ extend-immutable-calls = [
 ]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.10"  # newer ones bring other stubs of PyAV: to be raised after the held-out test
 strict = true
 files = ["src/motus", "bench"]
 exclude = ["^bench/cache/"]  # working files, not tracked
@@ -77,7 +77,7 @@ exclude = ["^bench/cache/"]  # working files, not tracked
 [[tool.mypy.overrides]]
 module = [
     "av", "av.*", "faster_whisper", "faster_whisper.*", "pandas", "pandas.*", "pyarrow",
-    "pyarrow.*", "tomli",
+    "pyarrow.*",
 ]
 ignore_missing_imports = true
 

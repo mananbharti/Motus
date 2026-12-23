@@ -27,7 +27,7 @@ import time
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -499,7 +499,7 @@ def index_video(
         "index_version": INDEX_VERSION,
         "motus_version": __version__,
         "video_id": vid,
-        "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "created": datetime.now(UTC).isoformat(timespec="seconds"),
         "source": {"path": str(p), "size_bytes": st.st_size, "mtime": st.st_mtime},
         "detail": detail,
         "media": a.media.to_dict(),

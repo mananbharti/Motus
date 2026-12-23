@@ -13,7 +13,7 @@ If you like the project, a star on GitHub helps others find it.
 
 ## Set it up
 
-You need Python 3.10 or newer and [uv](https://docs.astral.sh/uv/). Node.js 22.13 or newer runs the
+You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/). Node.js 22.13 or newer runs the
 tests of the website; without it they are skipped.
 
 ```bash

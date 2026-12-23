@@ -14,6 +14,7 @@ from __future__ import annotations
 import importlib.metadata
 import logging
 import sys
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,11 +25,6 @@ from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
 
 from bench.data.remote import download
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:  # pragma: no cover - the bench extra installs tomli on 3.10
-    import tomli as tomllib
 
 log = logging.getLogger("bench.data")
 

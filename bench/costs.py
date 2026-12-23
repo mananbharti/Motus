@@ -19,7 +19,7 @@ import json
 import logging
 import math
 from dataclasses import asdict, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
@@ -118,7 +118,7 @@ def main(argv: list[str] | None = None) -> None:
         "max_abs_error": err,
         "caption_tokens": caption,
         "measured": [list(m) for m in measured],
-        "measured_on": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "measured_on": datetime.now(UTC).isoformat(timespec="seconds"),
     }
     FILE.write_text(json.dumps(table, indent=1) + "\n")
     for w, h, n in measured:

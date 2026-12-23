@@ -342,7 +342,7 @@ def build_server(cache: str | Path | None = None) -> MCPServer:
         strongest visual peaks: read this before spending frames."""
         return await offload(lambda: load_index(video_id, root).overview())
 
-    @server.tool()
+    @server.tool(structured_output=False)  # pictures and text, not JSON
     @_guard
     async def query_frames(
         video_id: str,
@@ -411,7 +411,7 @@ def build_server(cache: str | Path | None = None) -> MCPServer:
 
         return await offload(work)
 
-    @server.tool()
+    @server.tool(structured_output=False)  # as above
     @_guard
     async def analyze_video(
         path_or_url: str,

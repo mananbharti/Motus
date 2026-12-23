@@ -40,7 +40,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from queue import Queue
 from threading import Thread
@@ -432,7 +432,7 @@ def run(args: argparse.Namespace) -> Path:
         "token_cost": asdict(model) if model else None,
         "times": "left out: run untimed" if args.untimed else "measured",
         "prep_times": "left out: prepared in parallel" if shared else "measured",
-        "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "started": datetime.now(UTC).isoformat(timespec="seconds"),
     }
     if not args.plan_only and not args.server_url:
         meta["model_files"] = model_files(BACKENDS[args.backend], args.models)[2]
@@ -482,7 +482,7 @@ def run(args: argparse.Namespace) -> Path:
             if item.last_of_video and client is not None:
                 line = "  ".join(f"{k} {a}/{n}" for k, (a, n) in sorted(score.items()))
                 log.info("%s  %s", q.video, line)
-    meta["finished"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    meta["finished"] = datetime.now(UTC).isoformat(timespec="seconds")
     (out / "run.json").write_text(json.dumps(meta, indent=1) + "\n")
     return out
 
