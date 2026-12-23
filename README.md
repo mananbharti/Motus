@@ -3,6 +3,7 @@
 # MOTUS
 
 [![PyPI](https://img.shields.io/pypi/v/motus-mcp?label=PyPI&color=ff3b1f)](https://pypi.org/project/motus-mcp/)
+[![npm](https://img.shields.io/npm/v/motus-mcp?label=npm&color=ff3b1f)](https://www.npmjs.com/package/motus-mcp)
 [![Python](https://img.shields.io/pypi/pyversions/motus-mcp?label=Python)](https://pypi.org/project/motus-mcp/)
 [![Tests](https://github.com/mananbharti/Motus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mananbharti/Motus/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/mananbharti/Motus/blob/main/LICENSE)
@@ -52,6 +53,8 @@ Anywhere else, in the agent's MCP configuration:
   }
 }
 ```
+
+`npx -y motus-mcp` starts the same server, for those who are used to npm. It needs uv, too.
 
 Then ask about a video: *"Watch ~/Videos/checkout.mp4. Why did the payment fail?"*
 

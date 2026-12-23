@@ -4,6 +4,8 @@ What changed for those who use MOTUS. Before 1.0, anything may still change.
 
 ## Unreleased
 
+- `npx -y motus-mcp` starts MOTUS as well: a small launcher is on
+  [npm](https://www.npmjs.com/package/motus-mcp).
 - New documentation: [how MOTUS chooses](docs/how-it-works.md), and a page for the
   [benchmark](bench/README.md).
 
