@@ -1,5 +1,5 @@
 {
-  // Cloudflare's free plan: the site's files, the three waitlist requests, and the database.
+  // Cloudflare's free plan: the site's files, the few requests it makes, and the database.
   "name": "motus",
   "main": "worker.js",
   "compatibility_date": "2026-12-23",
