@@ -31,3 +31,7 @@ dist/
 /bench/cache/
 
 # LaTeX
+
+# Cloudflare's working files
+/site/.wrangler/
+/site/node_modules/
