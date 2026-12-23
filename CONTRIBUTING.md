@@ -48,8 +48,11 @@ uv run ruff check . && uv run ruff format . && uv run mypy && uv run pytest -q
 
 ## A better frame picker
 
-A picker sees the frame sizes, the picture, the sound, the transcript and the question. Which events it
-catches can be seen without a model or a graphics card.
+The quickest start is [on the website](https://motus-mcp.pages.dev/#developers): write a function that
+sees the frame sizes, and run it there against the same 72 events.
+
+In the benchmark, a picker sees the picture, the sound, the transcript and the question, too. Which
+events it catches can be seen without a model or a graphics card.
 
 1. Draw the recordings, once. Plan for 20 minutes with four cores, and 0.5 GB. Those in VP9 can come
    out a little different from ours, which may move a count by one or two:

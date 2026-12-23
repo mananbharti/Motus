@@ -1,4 +1,4 @@
-![The word MOTUS, made of the 3,600 frames of a two-minute video. An AI needs eight.](https://raw.githubusercontent.com/mananbharti/Motus/main/docs/images/banner.jpg)
+[![The word MOTUS, made of the 3,600 frames of a two-minute video. An AI needs eight.](https://raw.githubusercontent.com/mananbharti/Motus/main/docs/images/banner.jpg)](https://motus-mcp.pages.dev)
 
 # MOTUS
 
@@ -11,6 +11,9 @@
 **Video input for AI agents, for few tokens.** MOTUS finds the moments of a video that are worth
 showing to a vision-language model, before any model sees it. It runs on the CPU, works with every
 model that takes images, and comes as an MCP server and a command-line tool.
+
+**[Try it in your browser](https://motus-mcp.pages.dev/#yours)** with a video of your own. Nothing is
+uploaded.
 
 ![Two rows of eight frames from a two-minute recording. The evenly spaced ones miss an error that is on screen for one second. The ones MOTUS chose include it.](https://raw.githubusercontent.com/mananbharti/Motus/main/docs/images/demo.jpg)
 
