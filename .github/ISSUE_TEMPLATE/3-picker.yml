@@ -5,13 +5,13 @@ body:
   - type: textarea
     id: code
     attributes:
-      label: Your function
-      description: Like those in `site/public/pickers`, or a method for `bench/methods.py`.
-      render: js
+      label: Your picker
+      description: A method for `bench/methods.py`, as CONTRIBUTING.md shows, or the function you wrote on the website.
+      render: text
     validations: { required: true }
   - type: textarea
     id: score
     attributes:
       label: What it catches, and why it works
-      description: The output of `node site/judge.mjs YOUR-FILE`, or what the page said.
+      description: The output of `python -m bench.screens --hits`, or what the website said.
     validations: { required: true }
