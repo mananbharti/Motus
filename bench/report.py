@@ -1,9 +1,9 @@
-"""The answers to ``bench/PROTOCOL.md``, and the paper's tables, from run logs alone.
+"""The answers to ``bench/PROTOCOL.md``, and all tables, from run logs alone.
 
-    python -m bench.report bench/results/test-2b-*                        # prints the answers
-    python -m bench.report bench/results/test-2b-* --tex paper/test.tex   # for the paper
+    python -m bench.report bench/results/test-2b-*                   # prints the answers
+    python -m bench.report bench/results/test-2b-* --tex test.tex    # every number, for LaTeX
 
-The paper names its numbers (``\\n{acc/screens/scout-320/8}``) and this writes what they are, so
+A text names its numbers (``\\n{acc/screens/scout-320/8}``) and this writes what they are, so
 none is typed by hand. Differences are paired by question, intervals resample whole videos
 (``bench.score``), and the exact McNemar tests are corrected by Holm's method within each
 question of the protocol.
@@ -304,7 +304,7 @@ def main_table(
 
 
 def numbers(t: Rows) -> dict[str, str]:
-    """Everything the paper may name, as it should be printed."""
+    """Everything a text may name, as it should be printed."""
     out: dict[str, str] = {}
     for (task, m, n), cell in t.items():
         at = f"{task}/{m}/{n}"
@@ -459,7 +459,7 @@ def between(path: Path, text: str) -> None:
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="python -m bench.report")
     p.add_argument("runs", type=Path, nargs="+", help="run folders, all of one model")
-    p.add_argument("--tex", type=Path, help="also write every number for the paper to this file")
+    p.add_argument("--tex", type=Path, help="also write every number to this file, for LaTeX")
     p.add_argument("--plot", type=Path, help="and accuracy on screens against tokens to this one")
     p.add_argument("--prefix", default="", help="goes before the numbers' names, e.g. 8b/")
     p.add_argument("--into", type=Path, help="also put the table of accuracies into this README")

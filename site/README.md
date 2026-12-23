@@ -14,7 +14,7 @@ Then open http://localhost:8787. Sign-ups go to `site/dev.db`, an SQLite file th
 |---|---|
 | `film.py` | draws the web shop recording (`public/film/shop.mp4`) and the one for the game |
 | `make.py` | runs MOTUS on the recording and writes what the page shows of it |
-| `measured.py` | copies the benchmark's numbers from `paper/numbers/` into the page; `--check` compares |
+| `measured.py` | counts the page's numbers from `bench/results/`; `--check` only compares |
 | `address.py` | tells the page its own address, for link previews |
 | `public/js/reel.js` | the 3,600 frames in 3D (WebGL 2) |
 | `public/js/boxes.js`, `pick.js` | reading a video file's sizes, and MOTUS's way of choosing, in the browser |

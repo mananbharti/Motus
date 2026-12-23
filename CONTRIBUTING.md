@@ -103,7 +103,7 @@ lectures. The rules we keep to, and ask you to keep to:
   what was fixed when, and what went wrong.
 - Compare at equal tokens, not at equal frames.
 - Report what got worse along with what got better.
-- Numbers in the README, on the website and in the paper come from the code in `bench/`, never by
+- Numbers in the README and on the website come from the result files in `bench/results/`, never by
   hand.
 
 Whoever sends a picker, a fix or an idea that goes in is named in the [changelog](CHANGELOG.md).

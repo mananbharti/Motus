@@ -70,7 +70,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--budget", type=int, default=8)
     p.add_argument("--videos", type=int, help="only so many, evenly from the list")
     p.add_argument("--jobs", type=int, default=8)
-    p.add_argument("--tex", type=Path, help="also write the numbers for the paper to this file")
+    p.add_argument("--tex", type=Path, help="also write the numbers to this file, for LaTeX")
     p.add_argument("--prefix", default="", help="goes before the numbers' names")
     a = p.parse_args(argv)
     rows = [json.loads(line) for line in (a.run / "rows.jsonl").open()]

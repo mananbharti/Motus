@@ -162,21 +162,21 @@
   <table class="bars">
     <caption>Right answers out of 100</caption>
     <tbody>
-      <tr class="us"><th scope="row">MOTUS</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/acc/screens/scout-320/8" width="54%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/acc/screens/scout-320/8">54</td></tr>
-      <tr><th scope="row">claude-real-video</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/acc/screens/claude-real-video-320/8" width="47%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/acc/screens/claude-real-video-320/8">47</td></tr>
-      <tr><th scope="row">FFmpeg's mpdecimate</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/acc/screens/mpdecimate-320/8" width="43%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/acc/screens/mpdecimate-320/8">43</td></tr>
-      <tr><th scope="row">videoctx</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/acc/screens/videoctx-320/8" width="42%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/acc/screens/videoctx-320/8">42</td></tr>
-      <tr><th scope="row">Keyframes</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/acc/screens/keyframe-320/8" width="36%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/acc/screens/keyframe-320/8">36</td></tr>
-      <tr><th scope="row">Evenly spaced</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/acc/screens/uniform-320/8" width="35%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/acc/screens/uniform-320/8">35</td></tr>
-      <tr><th scope="row">One a second, thinned out</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/acc/screens/fps1-320/8" width="35%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/acc/screens/fps1-320/8">35</td></tr>
-      <tr><th scope="row">FFmpeg's scene score</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/acc/screens/scene-320/8" width="32%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/acc/screens/scene-320/8">32</td></tr>
+      <tr class="us"><th scope="row">MOTUS</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/screens/scout-320/8" width="54%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/screens/scout-320/8">54</td></tr>
+      <tr><th scope="row">claude-real-video</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/screens/claude-real-video-320/8" width="47%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/screens/claude-real-video-320/8">47</td></tr>
+      <tr><th scope="row">FFmpeg's mpdecimate</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/screens/mpdecimate-320/8" width="43%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/screens/mpdecimate-320/8">43</td></tr>
+      <tr><th scope="row">videoctx</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/screens/videoctx-320/8" width="42%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/screens/videoctx-320/8">42</td></tr>
+      <tr><th scope="row">Keyframes</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/screens/keyframe-320/8" width="36%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/screens/keyframe-320/8">36</td></tr>
+      <tr><th scope="row">Evenly spaced</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/screens/uniform-320/8" width="35%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/screens/uniform-320/8">35</td></tr>
+      <tr><th scope="row">One a second, thinned out</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/screens/fps1-320/8" width="35%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/screens/fps1-320/8">35</td></tr>
+      <tr><th scope="row">FFmpeg's scene score</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/screens/scene-320/8" width="32%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/screens/scene-320/8">32</td></tr>
     </tbody>
   </table>
   <p class="small">72 questions about 24 recordings, drawn by a program so that anyone can rebuild them. The model is Qwen3-VL 2B, on a laptop. claude-real-video and videoctx stand for their way of choosing frames, rebuilt from their source code. These are the questions MOTUS was developed on. The test on questions it has never seen is running, by rules written down beforehand, and its results will replace these.</p>
   <div class="losses">
-    <div><h3>Films and everyday clips</h3><p>How the frames were chosen made no measurable difference: <b data-n="dev/acc/videomme/scout-320/8">58</b> of 100 right with MOTUS, <b data-n="dev/acc/videomme/uniform-320/8">59</b> with even spacing, on 120 questions from Video-MME.</p></div>
+    <div><h3>Films and everyday clips</h3><p>How the frames were chosen made no measurable difference: <b data-n="dev/videomme/scout-320/8">58</b> of 100 right with MOTUS, <b data-n="dev/videomme/uniform-320/8">59</b> with even spacing, on 120 questions from Video-MME.</p></div>
     <div><h3>Web pages being scrolled</h3><p>When everything moves all the time, sizes say little. On those recordings MOTUS did no better than even spacing.</p></div>
-    <div><h3>The closest rival</h3><p>With 14 frames, the lead over claude-real-video's choice could still be chance. With 28 it is <b data-n="dev/acc/screens/scout-320/16">67</b> to <b data-n="dev/acc/screens/claude-real-video-320/16">53</b>, and that is unlikely to be.</p></div>
+    <div><h3>The closest rival</h3><p>With 14 frames, the lead over claude-real-video's choice could still be chance. With 28 it is <b data-n="dev/screens/scout-320/16">67</b> to <b data-n="dev/screens/claude-real-video-320/16">53</b>, and that is unlikely to be.</p></div>
   </div>
 </section>
 

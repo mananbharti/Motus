@@ -55,7 +55,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("run", type=Path)
     p.add_argument("--split", choices=["dev", "test"], default="dev")
     p.add_argument("--data", type=Path, default=Path("data"))
-    p.add_argument("--tex", type=Path, help="also write the numbers for the paper to this file")
+    p.add_argument("--tex", type=Path, help="also write the numbers to this file, for LaTeX")
     p.add_argument("--prefix", default="", help="goes before the numbers' names")
     a = p.parse_args(argv)
     rows = [json.loads(line) for line in (a.run / "rows.jsonl").open()]
