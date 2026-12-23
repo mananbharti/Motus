@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+import av
+import numpy as np
 import pytest
+from PIL import Image
 
-from bench import missed, report
+from bench import missed, report, smeared
 from tests.synth import CUTS_S
 
 
@@ -199,6 +203,28 @@ def test_runs_with_speech_are_kept_apart(
     readme.write_text("# nowhere\n")
     with pytest.raises(SystemExit, match="no place"):
         report.main([str(tmp_path), "--into", str(readme)])
+
+
+def test_a_frame_from_the_middle_of_a_change_is_smeared(tmp_path: Path) -> None:
+    """Black from 2 to 2.4 s, and another picture from 4 s on."""
+    noise = np.random.default_rng(0)
+    one, two = (noise.integers(0, 255, (12, 20, 3), dtype=np.uint8) for _ in range(2))
+    path = tmp_path / "data" / "clip.mp4"
+    path.parent.mkdir()
+    with av.open(str(path), "w") as out:
+        s = out.add_stream("libx264", rate=25)
+        s.codec_context.width, s.codec_context.height, s.codec_context.pix_fmt = 320, 192, "yuv420p"
+        for i in range(150):
+            small = np.zeros_like(one) if 50 <= i < 60 else one if i < 100 else two
+            large = Image.fromarray(small).resize((320, 192), Image.Resampling.NEAREST)
+            frame = av.VideoFrame.from_image(large).reformat(format="yuv420p")
+            frame.pts, frame.time_base = i, Fraction(1, 25)
+            out.mux(s.encode(frame))
+        out.mux(s.encode(None))
+    times = [(0.0, 320), (1.0, 320), (2.2, 320), (3.9, 320), (4.0, 320), (5.96, 320)]
+    assert smeared.smeared(path, times) == [False, False, True, False, False, False]
+    asked = [row("a", "m", 8, i, True, video="v", frames=[[i, 320]]) for i in (1, 2)]
+    assert smeared.first_frames(asked, ["m"], 8) == {"v": {"m": [(1.0, 320)]}}
 
 
 def test_missed_events_were_looked_at_or_not(clip: Callable[[str], Path]) -> None:
