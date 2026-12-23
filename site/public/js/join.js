@@ -3,6 +3,7 @@
 const KEEP = "motus-waitlist"; // where this browser remembers its key to the list, and the answer
 const opened = performance.now();
 const forms = [...document.querySelectorAll("form.join")];
+const closed = document.querySelector('meta[name="waitlist"]')?.content; // why nobody can join now, if so
 const say = (what) => window.dispatchEvent(new CustomEvent("waitlist", { detail: what }));
 
 const memory = {
@@ -74,6 +75,7 @@ for (const form of forms) {
     field.setAttribute("aria-invalid", "true");
     field.focus({ preventScroll: true });
   };
+  if (closed) note.textContent = closed;
   field.addEventListener("input", () => {
     if (!field.hasAttribute("aria-invalid")) return;
     field.removeAttribute("aria-invalid");
@@ -83,6 +85,7 @@ for (const form of forms) {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (button.disabled) return;
+    if (closed) return wrong(closed);
     if (!field.value.trim()) return wrong("Type your email address first.");
     if (!field.checkValidity()) return wrong("That doesn't look like an email address.");
     button.disabled = true;
@@ -105,6 +108,6 @@ for (const form of forms) {
   });
 }
 
-const [key, use] = memory.get();
+const [key, use] = closed ? [] : memory.get();
 if (key) welcome(key);
 if (key && use) thank(use);

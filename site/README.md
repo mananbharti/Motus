@@ -37,6 +37,8 @@ python address.py https://THE-ADDRESS && npx wrangler deploy
 
 Then sign up once on the live page and take yourself off again.
 
+To stop taking sign-ups for a while, add `<meta name="waitlist" content="The list is closed for now.">` to the head of `index.html`: both forms then say so instead of sending anything.
+
 ## Reading the list
 
 ```bash
