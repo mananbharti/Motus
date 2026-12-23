@@ -1,0 +1,84 @@
+# Publishes a version when its tag is pushed: git tag v0.1.0 && git push origin v0.1.0
+#
+# No password or token is stored here. PyPI and npm trust this file in this repository, and that is
+# set up once on their side:
+#   PyPI  https://pypi.org/manage/account/publishing/ with project motus-mcp, owner mananbharti,
+#         repository Motus, workflow release.yml, environment pypi
+#   npm   the first version by hand (cd npm && npm publish), then "Trusted Publisher" in the
+#         package's settings with the same repository and workflow and the environment npm, and
+#         here a repository variable NPM with the value yes
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+      - name: The tag names the version
+        run: test "$GITHUB_REF_NAME" = "v$(uv version --short)"
+      - name: Tests
+        run: uv sync --extra bench && uv run pytest -q
+      - name: Build
+        run: uv build
+      - name: The package works on its own
+        run: |
+          uv run --isolated --no-project --with dist/*.whl motus --version
+          uv run --isolated --no-project --with dist/*.whl motus-mcp --version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+
+  pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/motus-mcp
+    permissions:
+      id-token: write # PyPI asks GitHub who is calling
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  npm:
+    needs: pypi # the launcher starts the version that has just gone up
+    if: vars.NPM == 'yes'
+    runs-on: ubuntu-latest
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/motus-mcp
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      - name: Publish
+        working-directory: npm
+        run: npm publish --tag latest

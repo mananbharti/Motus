@@ -1,0 +1,19 @@
+{
+  "name": "motus-mcp",
+  "version": "0.1.0-dev.0",
+  "description": "Video input for AI agents, for few tokens: an MCP server that picks the frames that matter. Written in Python, started through uv.",
+  "license": "MIT",
+  "author": "Manan Bharti",
+  "homepage": "https://github.com/mananbharti/Motus#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mananbharti/Motus.git",
+    "directory": "npm"
+  },
+  "bugs": "https://github.com/mananbharti/Motus/issues",
+  "keywords": ["mcp", "mcp-server", "model-context-protocol", "video", "ai-agents"],
+  "type": "module",
+  "bin": { "motus-mcp": "cli.js" },
+  "files": ["cli.js"],
+  "engines": { "node": ">=18" }
+}

@@ -15,11 +15,13 @@ changes in the sound, and speech that matches the question, count as well.
 
 > **Status: pre-release (0.1).** What is described here works and is tested. The results are
 > from development questions, on which the design was tuned; the held-out test is running, and
-> what it will decide was written down beforehand in [bench/PROTOCOL.md](bench/PROTOCOL.md).
+> what it will decide was written down beforehand in the
+> [protocol](https://github.com/mananbharti/Motus/blob/main/bench/PROTOCOL.md).
 
 **You can make it better.** Send a video it gets wrong, bring an idea, or write a picker that
-catches more: no model and no graphics card needed. [CONTRIBUTING.md](CONTRIBUTING.md) shows how.
-And if you like where this is going, give it a star, so that others find it.
+catches more: no model and no graphics card needed.
+[How to help](https://github.com/mananbharti/Motus/blob/main/CONTRIBUTING.md) says how. And if you
+like where this is going, give it a star, so that others find it.
 
 Not affiliated with [thu-ml/Motus](https://github.com/thu-ml/Motus), an unrelated world-model
 project. The name is a working name and may change.
@@ -177,7 +179,8 @@ not their texts.
 - Accuracy with hosted models (Claude, GPT, Gemini). Their prices come from documentation.
 - Videos from a real `yt-dlp` download.
 - Real screen recordings: the ones in the benchmark are drawn by a program.
-- macOS and Windows, and Python versions other than 3.12.
+- Real use on macOS and Windows. The tests pass there, and with Python 3.11 to 3.14 on Linux, but
+  so far MOTUS has only been used on one laptop with Linux.
 
 ## Research positioning
 
@@ -189,4 +192,4 @@ cost.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+[MIT](https://github.com/mananbharti/Motus/blob/main/LICENSE).

@@ -134,6 +134,7 @@ def test_sources_in_order(tmp_path: Path) -> None:
     srt.write_text(
         SRT.replace("01:02:03,004 --> 01:02:05,000", "00:00:05,000 --> 00:00:05,500"),
         encoding="utf-8",
+        newline="",  # as it is, on Windows too
     )
     video = _mkv_with_subtitles(tmp_path / "movie.mkv", srt)
     embedded = load_transcript(video)

@@ -6,6 +6,7 @@ First version.
 
 - MCP server over stdio with eight tools: index a video, read its overview, get frames for a
   question, a range or a token budget, ask again without repeats, read and search the transcript.
+- A small package for npm (`npm/`), so that `npx motus-mcp` starts the same server through uv.
 - Command line: `motus frames`, `index`, `overview`, `probe`, `tier0`, `tier1`.
 - Frame picker that shortlists by packet size, looks at thumbnails of the shortlist, and spreads
   frames over time and appearance. The first design, an allocator on codec statistics alone, stays

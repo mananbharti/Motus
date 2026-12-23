@@ -10,12 +10,14 @@ Run: ``motus-mcp`` (stdio). Cache: ``$MOTUS_CACHE`` or ``~/.cache/motus``.
 
 from __future__ import annotations
 
+import argparse
 import functools
 import hashlib
 import json
 import os
 import shutil
 import subprocess
+import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
@@ -28,7 +30,7 @@ from mcp.server.mcpserver import Image, MCPServer
 
 from motus import __version__, errors
 from motus.allocator import AllocatorConfig
-from motus.branding import MCP_SERVER_NAME, PROJECT_NAME
+from motus.branding import MCP_SERVER_NAME, PROJECT_NAME, TAGLINE
 from motus.excerpts import Line, estimate_tokens, excerpts, weave
 from motus.frames import fit
 from motus.index import (
@@ -42,6 +44,8 @@ from motus.index import (
 from motus.scout import Scout
 from motus.tokens import VENDORS, roomiest
 from motus.transcript import search
+
+HOW = "https://github.com/mananbharti/Motus#use-it-from-an-agent-mcp-stdio"
 
 INSTRUCTIONS = f"""{PROJECT_NAME} lets you watch a video for few tokens. On CPU, it finds the
 moments worth seeing from the compressed file, some thumbnails and the soundtrack, and sends you
@@ -466,7 +470,17 @@ def build_server(cache: str | Path | None = None) -> MCPServer:
     return server
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(
+        prog="motus-mcp",
+        description=f"{PROJECT_NAME} {__version__}: {TAGLINE}. This is its MCP server. An "
+        "agent starts it and talks to it over standard input and output.",
+        epilog=f"How to add it to yours: {HOW}",
+    )
+    ap.add_argument("--version", action="version", version=f"{PROJECT_NAME} {__version__}")
+    ap.parse_args(argv)
+    if sys.stdin.isatty():  # started by a person
+        print(f"Waiting for an agent. How to add this to yours: {HOW}", file=sys.stderr)
     build_server(os.environ.get("MOTUS_CACHE")).run("stdio")
 
 

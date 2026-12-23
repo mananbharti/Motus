@@ -21,7 +21,7 @@ from mcp.client.client import Client
 from mcp.client.stdio import StdioServerParameters
 from PIL import Image
 
-from motus.server import build_server
+from motus.server import build_server, main
 from motus.tokens import VENDORS
 from tests.test_pipeline import SUBS
 
@@ -290,6 +290,13 @@ def test_urls_through_ytdlp(
     assert "--no-playlist" in lines[0]
     body(call(server, "index_video", url))  # cached download: yt-dlp is not run again
     assert len(calls.read_text().splitlines()) == 1
+
+
+def test_it_says_what_it_is(capsys: pytest.CaptureFixture[str]) -> None:
+    for asked, answer in (("--version", "MOTUS "), ("--help", "usage: motus-mcp")):
+        with pytest.raises(SystemExit) as stop:
+            main([asked])
+        assert stop.value.code == 0 and capsys.readouterr().out.startswith(answer)
 
 
 def test_stdio_entry_point(tmp_path: Path) -> None:
