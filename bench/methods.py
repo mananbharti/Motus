@@ -50,6 +50,7 @@ from motus.index import VideoIndex, index_video, video_id
 from motus.packets import read_tier0
 from motus.probe import probe
 from motus.scout import Scout
+from motus.server import BUDGET
 from motus.shares import Shares, count_for
 from motus.tokens import GridCost, fit_tokens
 
@@ -487,6 +488,7 @@ class Motus(Method):
                 cache=self.cache,
                 subtitles=subtitles,
                 asr=self.asr,
+                look_ahead=BUDGET if self.scout is not None else 0,  # as the server does
             )
             if self.asr:
                 tr, status = ix.transcript, ix.meta.get("asr") or {}

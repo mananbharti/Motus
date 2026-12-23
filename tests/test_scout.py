@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
 import av
 import numpy as np
@@ -25,6 +27,8 @@ from motus.scout import (
     stir,
 )
 from motus.transcript import Cue, Transcript
+
+Clip = Callable[[str], Path]
 
 FPS = 10
 T = np.arange(0, 120, 1 / FPS)
@@ -252,6 +256,36 @@ def test_an_index_scouts_a_real_file_and_looks_only_once(notice: Path, tmp_path:
     kept.write_bytes(b"damaged")
     with pytest.raises(MotusError):
         again.allocate(3, scout=Scout())
+
+
+def test_looking_ahead_changes_no_choice(
+    clip: Clip, notice: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Thumbnails read along with the sound are the ones that a choice would read by itself."""
+    video = clip("h264_mp4")
+    plain, early = (index_video(video, cache=tmp_path / str(n), look_ahead=n) for n in (0, 16))
+    assert not (plain.root / "thumbs.npz").exists()
+    with np.load(early.root / "thumbs.npz") as z:
+        before = z["frame"]
+    for n in (2, 5, 16):
+        want = plain.allocate(n, scout=Scout())
+        assert early.allocate(n, scout=Scout()).frames == want.frames
+    assert plain.thumbs_s > early.thumbs_s  # indexing counts the time of what it read
+    with np.load(early.root / "thumbs.npz") as z:
+        assert set(before) <= set(z["frame"]) and before.size >= z["frame"].size / 2
+
+    silent = index_video(notice, cache=tmp_path / "silent", look_ahead=16)
+    assert not (silent.root / "thumbs.npz").exists()  # no sound to wait for: nothing gained
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise OSError("disk")
+
+    with monkeypatch.context() as m:
+        m.setattr("motus.index.extract", fail)
+        broken = index_video(video, cache=tmp_path / "broken", look_ahead=16)
+        with pytest.raises(OSError, match="disk"):  # not hidden from whoever needs them
+            broken.allocate(3, scout=Scout())
+    assert broken.allocate(5, scout=Scout()).frames == plain.allocate(5, scout=Scout()).frames
 
 
 def test_an_index_from_before_sizes_were_kept_reads_them_once(notice: Path, tmp_path: Path) -> None:

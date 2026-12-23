@@ -17,7 +17,7 @@ around each frame, scaled so the best window is 1.
 from __future__ import annotations
 
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -92,9 +92,11 @@ def analyse(
     subtitles: str | Path | None = None,
     asr: str | None = None,
     merge_s: float = AllocatorConfig().merge_s,
+    meanwhile: Callable[[VideoPackets], None] | None = None,
 ) -> Analysis:
     """Read every signal of ``path`` once. ``asr`` names a Whisper model (or folder) to
-    transcribe the speech with when no subtitles exist; None (the default) skips it."""
+    transcribe the speech with when no subtitles exist; None (the default) skips it.
+    ``meanwhile`` is called with the packets while the sound is being read, if there is any."""
     p = Path(path)
     timings: dict[str, float] = {}
     notes: list[str] = []
@@ -109,7 +111,9 @@ def analyse(
     timings["transcript"] = time.perf_counter() - t
     listen = asr if transcript is None and speech.wanted(asr) else None
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        if meanwhile is not None and media.audio is not None:
+            pool.submit(meanwhile, packets)  # leaving the pool waits for it
         sound = pool.submit(read_audio, p, config=audio_config, workers=workers) if audio else None
         heard = pool.submit(speech.attempt, p, listen) if listen is not None else None
 

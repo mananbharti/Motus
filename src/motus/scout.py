@@ -339,6 +339,18 @@ def allocate_scout(
     return Allocation(frames, segments, budget, config)
 
 
+def ahead(
+    t: F64, size: F64, keyframe: BOOL, budget: int, *, eligible: BOOL, scout: Scout = Scout()
+) -> I64:
+    """The frames that choosing ``budget`` from the whole video starts by looking at. The sound
+    and the question put others on the list, but these can be read before either is known."""
+    idx = np.nonzero(eligible)[0]
+    if budget < 1 or idx.size == 0:
+        return idx[:0]
+    tt, key = t[idx], keyframe[idx]
+    return idx[shortlist(tt, key, bursts(tt, size[idx], key, scout), budget, scout=scout)]
+
+
 def _evenly(size: int, n: int) -> I64:
     where = np.linspace(0, size - 1, min(n, size) * 2 + 1)[1::2]
     return np.unique(where.round().astype(np.int64))

@@ -180,7 +180,7 @@ def _frames(args: argparse.Namespace) -> dict[str, object]:
 
 def _index(args: argparse.Namespace) -> dict[str, object]:
     from motus.index import index_video
-    from motus.server import _index_facts
+    from motus.server import BUDGET, _index_facts
 
     ix = index_video(
         args.file,
@@ -189,6 +189,7 @@ def _index(args: argparse.Namespace) -> dict[str, object]:
         force=args.force,
         subtitles=args.subtitles,
         asr=args.whisper_model,
+        look_ahead=BUDGET,
     )
     return _index_facts(ix)
 

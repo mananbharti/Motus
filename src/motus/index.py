@@ -2,7 +2,8 @@
 
     <cache>/<video_id>/index.json    facts, change points, transcript, timings, notes
     <cache>/<video_id>/signals.npz   per-frame arrays: time, novelty, spatial detail, keyframe,
-                                     hidden
+                                     hidden, packet size
+    <cache>/<video_id>/thumbs.npz    the thumbnails looked at so far
     <cache>/<video_id>/frames/       extracted frames, written on first request
 
 ``video_id`` hashes the file's size, its first and last MiB and 16 samples between them: the
@@ -23,7 +24,8 @@ import re
 import shutil
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -38,10 +40,10 @@ from motus.allocator import Allocation, AllocatorConfig, Frame
 from motus.audio import ChangePoint, dedupe
 from motus.frames import WORKERS, extract
 from motus.looks import Looks, at, commonness, read_looks
-from motus.packets import read_tier0
+from motus.packets import VideoPackets, read_tier0
 from motus.pipeline import Detail, analyse, choose
 from motus.scout import SIDE as LOOK_SIDE
-from motus.scout import Scout
+from motus.scout import Scout, ahead
 from motus.shares import Shares
 from motus.transcript import Transcript, load_transcript, semantic_shifts
 
@@ -103,7 +105,7 @@ class VideoIndex:
     hidden: BOOL
     transcript: Transcript | None
     bytes: F64 | None = None  # packet sizes; None in indexes made before they were kept
-    thumbs_s: float = 0.0  # spent on thumbnails so far, this session and before
+    thumbs_s: float = 0.0  # spent on thumbnails since the video was indexed, in any session
 
     @property
     def source(self) -> Path:
@@ -204,27 +206,7 @@ class VideoIndex:
     def thumbnails(self, frames: I64) -> U8:
         """Thumbnails of these frames (indices, ascending). Each is decoded once and then kept
         next to the index."""
-        f = self.root / "thumbs.npz"
-        have, thumbs = np.zeros(0, dtype=np.int64), np.zeros((0, 1, 1, 3), dtype=np.uint8)
-        if f.is_file():
-            try:
-                with np.load(f) as z:
-                    have, thumbs, self.thumbs_s = z["frame"], z["thumbs"], float(z["seconds"])
-            except (OSError, ValueError, KeyError):
-                pass  # damaged: read them again
-        missing = np.setdiff1d(frames, have)
-        if missing.size:
-            start = time.perf_counter()
-            got = extract(self._video(), [(float(self.t[k]), LOOK_SIDE) for k in missing])
-            new = np.stack([np.asarray(g.image) for g in got])
-            thumbs = np.concatenate([thumbs, new]) if have.size else new
-            have = np.concatenate([have, missing])
-            order = np.argsort(have)
-            have, thumbs = have[order], thumbs[order]
-            self.thumbs_s += time.perf_counter() - start
-            self.root.mkdir(parents=True, exist_ok=True)
-            _save_arrays(f, frame=have, thumbs=thumbs, seconds=np.array(self.thumbs_s))
-        out: U8 = thumbs[np.searchsorted(have, frames)]
+        out, self.thumbs_s = _thumbnails(self.root, self._video, self.t, frames)
         return out
 
     def looks(self) -> Looks:
@@ -320,6 +302,35 @@ class VideoIndex:
         }
 
 
+def _thumbnails(
+    root: Path, video: Callable[[], Path], t: F64, frames: I64, *, timed: bool = True
+) -> tuple[U8, float]:
+    """See :meth:`VideoIndex.thumbnails`. Also the seconds spent on thumbnails of this video so
+    far, leaving out calls that are not ``timed``."""
+    f, spent = root / "thumbs.npz", 0.0
+    have, thumbs = np.zeros(0, dtype=np.int64), np.zeros((0, 1, 1, 3), dtype=np.uint8)
+    if f.is_file():
+        try:
+            with np.load(f) as z:
+                have, thumbs, spent = z["frame"], z["thumbs"], float(z["seconds"])
+        except (OSError, ValueError, KeyError):
+            pass  # damaged: read them again
+    missing = np.setdiff1d(frames, have)
+    if missing.size:
+        start = time.perf_counter()
+        got = extract(video(), [(float(t[k]), LOOK_SIDE) for k in missing])
+        new = np.stack([np.asarray(g.image) for g in got])
+        thumbs = np.concatenate([thumbs, new]) if have.size else new
+        have = np.concatenate([have, missing])
+        order = np.argsort(have)
+        have, thumbs = have[order], thumbs[order]
+        if timed:
+            spent += time.perf_counter() - start
+        root.mkdir(parents=True, exist_ok=True)
+        _save_arrays(f, frame=have, thumbs=thumbs, seconds=np.array(spent))
+    return thumbs[np.searchsorted(have, frames)], spent
+
+
 def _write_atomic(path: Path, data: bytes) -> None:
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
@@ -409,8 +420,12 @@ def index_video(
     subtitles: str | Path | None = None,
     asr: str | None = None,
     workers: int = 4,
+    look_ahead: int = 0,
 ) -> VideoIndex:
     """Analyse ``path`` (or reuse its cached analysis) and return the index.
+
+    With ``look_ahead``, thumbnails for a choice of that many frames are read while the sound is,
+    which on long videos takes about as long; the first choice then hardly has to wait.
 
     ``asr`` names a Whisper model (or a folder holding one) for videos without subtitles; None
     skips speech recognition. A cached index is transcribed on a later call that asks for it,
@@ -453,7 +468,21 @@ def index_video(
         heard = old.transcript
         if heard.source == "asr" and (not speech.wanted(asr) or heard.origin == f"whisper:{asr}"):
             kept, kept_status = heard, old.meta.get("asr")
-    a = analyse(p, detail=detail, workers=workers, subtitles=subtitles, asr=None if kept else asr)
+
+    def look(packets: VideoPackets) -> None:
+        with suppress(Exception):  # they are read again, and fail in the open, when needed
+            t, size, shown = packets.t.astype(np.float64), packets.size, ~packets.hidden
+            frames = ahead(t, size.astype(np.float64), packets.key, look_ahead, eligible=shown)
+            _thumbnails(root, lambda: p, t, frames, timed=False)  # indexing counts the time
+
+    a = analyse(
+        p,
+        detail=detail,
+        workers=workers,
+        subtitles=subtitles,
+        asr=None if kept else asr,
+        meanwhile=look if look_ahead > 0 else None,
+    )
     audio = None
     if a.audio is not None:
         audio = {

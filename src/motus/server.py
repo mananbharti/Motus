@@ -329,6 +329,7 @@ def build_server(cache: str | Path | None = None) -> MCPServer:
                 cache=root,
                 subtitles=subtitles,
                 asr=whisper_model,
+                look_ahead=BUDGET,
             )
             return _index_facts(ix)
 
@@ -425,7 +426,11 @@ def build_server(cache: str | Path | None = None) -> MCPServer:
 
         def work() -> list[Any]:
             ix = index_video(
-                _resolve(path_or_url, root), detail=detail, cache=root, asr=whisper_model
+                _resolve(path_or_url, root),
+                detail=detail,
+                cache=root,
+                asr=whisper_model,
+                look_ahead=min(budget, MOST),
             )
             overview = ix.overview()
             speech: dict[str, Any] = {"status": "none"}
