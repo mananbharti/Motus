@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MOTUS: video for AI agents</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="MOTUS finds the moments that matter in a video and hands them to your AI agent. On your own processor, before any model sees a pixel. Join the waitlist.">
+<meta name="theme-color" content="#0a0a0b">
+<script src="js/first.js"></script>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="MOTUS: video for AI agents">
+<meta property="og:description" content="This word is 3,600 frames of video. An AI needs eight. MOTUS finds them on your own processor, before any model sees a pixel.">
+<meta name="twitter:card" content="summary_large_image">
+<!-- address --><!-- /address -->
+<link rel="preload" href="fonts/display.woff2" as="font" type="font/woff2" crossorigin>
+<script type="module" src="js/main.js"></script>
+</head>
+<body>
+<a class="skip" href="#game">Skip the film</a>
+<noscript><p class="noscript">Signing up needs JavaScript, and so do the game and the demo.</p></noscript>
+<header class="bar">
+  <a class="name" href="#top">MOTUS</a>
+  <nav aria-label="Page">
+    <a href="#yours">Try your video</a>
+    <a href="#results">Results</a>
+    <a href="#questions">Questions</a>
+  </nav>
+  <a class="enter" href="#join">Join the waitlist</a>
+</header>
+
+<main id="top">
+<div class="reel" id="reel" data-tone="dark">
+<div class="stage" id="stage">
+  <div class="blockplace" id="blockplace"></div>
+  <div class="blockplace low" id="blocklow"></div>
+
+  <section class="act hero on">
+    <p class="word" id="word" aria-hidden="true">MOTUS</p>
+    <div class="speller" id="speller"><button type="button" class="link">Make it spell something else</button></div>
+    <div class="pitch">
+      <h1>This word is 3,600 frames of video. An AI needs eight.</h1>
+      <div>
+        <p>MOTUS finds the moments that matter in a video and hands them to your agent.<span class="longer"> It runs on your own processor, before any model sees a pixel.</span></p>
+        <form class="join" method="dialog" novalidate>
+          <label class="unseen" for="email-top">Your email address</label>
+          <div class="field"><input id="email-top" name="email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required><button type="submit">Join the waitlist</button></div>
+          <input class="trap" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+          <p class="note" role="status">One email when it's out. Nothing else.</p>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <section class="act">
+    <h2>Here is the whole video.</h2>
+    <p>Two minutes of someone in a web shop, every frame pressed into one block. For a single second the payment fails. You ask your agent: which error was that?</p>
+    <img class="calm" src="film/slit.webp" width="1800" height="256" loading="lazy" alt="One column of pixels from each frame of the recording, side by side">
+  </section>
+
+  <section class="act">
+    <h2>The usual way misses it.</h2>
+    <p>No agent takes in 3,600 pictures, so most tools hand it a few, evenly spaced. Here is one every 15 seconds. None of them shows the error.</p>
+    <div class="row" id="even">
+      <figure><img src="film/even-0.webp" width="640" height="360" alt="The shop's home page, scrolled down"><figcaption>0:07</figcaption></figure>
+      <figure><img src="film/even-1.webp" width="640" height="360" alt="The lamp's page"><figcaption>0:22</figcaption></figure>
+      <figure><img src="film/even-2.webp" width="640" height="360" alt="The chair's page"><figcaption>0:37</figcaption></figure>
+      <figure><img src="film/even-3.webp" width="640" height="360" alt="The clock's page"><figcaption>0:52</figcaption></figure>
+      <figure><img src="film/even-4.webp" width="640" height="360" alt="The cart"><figcaption>1:07</figcaption></figure>
+      <figure><img src="film/even-5.webp" width="640" height="360" alt="The checkout form, before the error"><figcaption>1:22</figcaption></figure>
+      <figure><img src="film/even-6.webp" width="640" height="360" alt="A page that says: Paid"><figcaption>1:37</figcaption></figure>
+      <figure><img src="film/even-7.webp" width="640" height="360" alt="The teapot's page"><figcaption>1:52</figcaption></figure>
+    </div>
+  </section>
+
+  <section class="act">
+    <h2>The file already knows.</h2>
+    <p>Video is stored as changes. While nothing moves, a frame of this one takes about 58 bytes. When the error pops up, two frames take 30,000. MOTUS reads those sizes first, without decoding a single picture.</p>
+    <img class="calm" src="film/sizes.webp" width="1800" height="256" loading="lazy" alt="The size of every frame as a bar. Most are tiny; the error stands out in red.">
+  </section>
+
+  <section class="act">
+    <h2>Then it takes 34 quick looks.</h2>
+    <p>Thumbnails the size of a stamp, only at moments worth checking. What looks like nothing else stays, and repeats go. If there is sound, MOTUS listens as well.</p>
+    <img class="calm whole" src="film/looks.webp" width="1396" height="372" loading="lazy" alt="34 thumbnails, eight of them marked in red">
+    <div class="looks" id="looks" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  </section>
+
+  <section class="act end">
+    <h2>Eight frames. There it is.</h2>
+    <p>672 tokens with Claude. All 3,600 frames would take 302,400.</p>
+    <div class="sheet" id="sheet">
+      <figure><img src="film/motus-0.webp" width="640" height="360" alt="The shop's home page"><figcaption>0:03</figcaption></figure>
+      <figure><img src="film/motus-1.webp" width="640" height="360" alt="The lamp's page"><figcaption>0:28</figcaption></figure>
+      <figure><img src="film/motus-2.webp" width="640" height="360" alt="The chair's page"><figcaption>0:39</figcaption></figure>
+      <figure><img src="film/motus-3.webp" width="640" height="360" alt="The clock's page, with a note that it was added"><figcaption>0:59</figcaption></figure>
+      <figure><img src="film/motus-4.webp" width="640" height="360" alt="The cart"><figcaption>1:02</figcaption></figure>
+      <figure><img src="film/motus-5.webp" width="640" height="360" alt="A box over the checkout form that says: Payment failed, Error 4071"><svg class="ring" viewBox="0 0 300 190" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M206 13C116 -4 16 20 10 92c-5 62 90 88 172 79c72 -8 110 -42 105 -92C282 24 204 2 128 14"/></svg><figcaption>1:26</figcaption></figure>
+      <figure><img src="film/motus-6.webp" width="640" height="360" alt="A page that says: Paid"><figcaption>1:37</figcaption></figure>
+      <figure><img src="film/motus-7.webp" width="640" height="360" alt="The teapot's page"><figcaption>1:58</figcaption></figure>
+    </div>
+  </section>
+</div>
+</div>
+
+<section class="part" id="game" data-tone="light">
+  <div class="beside">
+    <div>
+      <h2>Your turn. You get eight looks.</h2>
+      <p class="lead">Somewhere in these two minutes a payment fails. The message stays for one second. Which order was it?</p>
+      <p class="told" role="status">Eight looks. Pick a spot on the line.</p>
+      <button type="button" class="more">Show me the file's sizes</button>
+    </div>
+    <figure class="screen">
+      <div class="view"><img src="film/alerts.webp" width="960" height="540" loading="lazy" alt="A shop's dashboard: six numbers with bar charts, and a clock"></div>
+      <figcaption class="when">0:00</figcaption>
+    </figure>
+  </div>
+  <div class="time" role="slider" tabindex="0" aria-label="The recording from start to end. Press Enter to look." aria-valuemin="0" aria-valuemax="120" aria-valuenow="30"><canvas></canvas><div class="cursor"></div></div>
+  <div class="marks" aria-hidden="true"><span>0:00</span><span>0:30</span><span>1:00</span><span>1:30</span><span>2:00</span></div>
+  <div class="spots" aria-hidden="true"></div>
+</section>
+
+<section class="part" id="yours" data-tone="light">
+  <h2>Now try one of yours.</h2>
+  <p class="lead">A screen recording, a lecture, a clip from your phone. Your browser does all of the work. Nothing is uploaded.</p>
+  <div id="demo">
+    <div class="drop">
+      <button type="button" class="choose">Choose a video</button>
+      <p><span class="mouse">or drop it anywhere on this page. </span><button type="button" class="link ours-instead">Use our shop recording</button></p>
+      <p class="status" role="status"></p>
+      <input type="file" accept="video/*,.mkv" hidden>
+    </div>
+    <div class="found" hidden>
+      <div class="line"><canvas role="img" aria-label="How much data the file spends on each moment, with the chosen moments in red"></canvas></div>
+      <div class="stamps" aria-hidden="true"></div>
+      <div class="over">
+        <h3>What MOTUS would send</h3>
+        <fieldset class="count"><legend>Frames</legend><label><input type="radio" name="frames" value="4"><span>4</span></label><label><input type="radio" name="frames" value="8" checked><span>8</span></label><label><input type="radio" name="frames" value="16"><span>16</span></label><label><input type="radio" name="frames" value="32"><span>32</span></label></fieldset>
+      </div>
+      <div class="ours frames"></div>
+      <p class="tally"></p>
+      <button type="button" class="save">Save the sheet</button>
+      <h3>What even spacing would send</h3>
+      <div class="theirs frames"></div>
+      <p class="small">This is the tool's own way of choosing, minus its ears: the page doesn't use sound, speech or your question.</p>
+    </div>
+  </div>
+</section>
+
+<section class="part" id="results" data-tone="light">
+  <h2>Measured, including where it loses.</h2>
+  <p class="lead">Each question asks for something that was on a screen for 1 to 16 seconds, in a recording of 2 to 16 minutes. Every method sends the same small model eight frames of the same size.</p>
+  <table class="bars">
+    <caption>Right answers out of 100</caption>
+    <tbody>
+      <tr class="us"><th scope="row">MOTUS</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/acc/screens/scout-320/8" width="54%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/acc/screens/scout-320/8">54</td></tr>
+      <tr><th scope="row">claude-real-video</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/acc/screens/claude-real-video-320/8" width="47%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/acc/screens/claude-real-video-320/8">47</td></tr>
+      <tr><th scope="row">FFmpeg's mpdecimate</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/acc/screens/mpdecimate-320/8" width="43%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/acc/screens/mpdecimate-320/8">43</td></tr>
+      <tr><th scope="row">videoctx</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/acc/screens/videoctx-320/8" width="42%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/acc/screens/videoctx-320/8">42</td></tr>
+      <tr><th scope="row">Keyframes</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/acc/screens/keyframe-320/8" width="36%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/acc/screens/keyframe-320/8">36</td></tr>
+      <tr><th scope="row">Evenly spaced</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/acc/screens/uniform-320/8" width="35%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/acc/screens/uniform-320/8">35</td></tr>
+      <tr><th scope="row">One a second, thinned out</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/acc/screens/fps1-320/8" width="35%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/acc/screens/fps1-320/8">35</td></tr>
+      <tr><th scope="row">FFmpeg's scene score</th><td><svg aria-hidden="true" height="18" width="100%"><rect data-n="dev/acc/screens/scene-320/8" width="32%" height="18" rx="4"/></svg></td><td class="value" data-n="dev/acc/screens/scene-320/8">32</td></tr>
+    </tbody>
+  </table>
+  <p class="small">72 questions about 24 recordings, drawn by a program so that anyone can rebuild them. The model is Qwen3-VL 2B, on a laptop. claude-real-video and videoctx stand for their way of choosing frames, rebuilt from their source code. These are the questions MOTUS was developed on. The test on questions it has never seen is running, by rules written down beforehand, and its results will replace these.</p>
+  <div class="losses">
+    <div><h3>Films and everyday clips</h3><p>How the frames were chosen made no measurable difference: <b data-n="dev/acc/videomme/scout-320/8">58</b> of 100 right with MOTUS, <b data-n="dev/acc/videomme/uniform-320/8">59</b> with even spacing, on 120 questions from Video-MME.</p></div>
+    <div><h3>Web pages being scrolled</h3><p>When everything moves all the time, sizes say little. On those recordings MOTUS did no better than even spacing.</p></div>
+    <div><h3>The closest rival</h3><p>With eight frames, the lead over claude-real-video's choice could still be chance. With sixteen it is <b data-n="dev/acc/screens/scout-320/16">67</b> to <b data-n="dev/acc/screens/claude-real-video-320/16">53</b>, and that is unlikely to be.</p></div>
+  </div>
+</section>
+
+<section class="part" id="agent" data-tone="light">
+  <h2>Your agent just asks.</h2>
+  <p class="lead">MOTUS is an MCP server. Any agent that speaks MCP can use it, with any model that can look at pictures.</p>
+  <div class="talk">
+    <p class="you">The payment failed for a moment in shop.mp4. Which error code was on the screen?</p>
+    <div class="call"><p>Your agent calls <code>analyze_video</code></p>
+      <pre><code>path_or_url: "shop.mp4"
+query: "The payment failed for a moment. Which error code was on the screen?"
+budget: 8</code></pre></div>
+    <div class="call"><p>MOTUS answers with <code>"frames": 8, "image_tokens": {"claude": 672}</code></p>
+      <div class="got">
+        <figure><img src="film/motus-0.webp" width="640" height="360" loading="lazy" alt=""><figcaption>t=3.767 s</figcaption></figure>
+        <figure><img src="film/motus-1.webp" width="640" height="360" loading="lazy" alt=""><figcaption>t=28.267 s</figcaption></figure>
+        <figure><img src="film/motus-2.webp" width="640" height="360" loading="lazy" alt=""><figcaption>t=39.733 s</figcaption></figure>
+        <figure><img src="film/motus-3.webp" width="640" height="360" loading="lazy" alt=""><figcaption>t=59.833 s</figcaption></figure>
+        <figure><img src="film/motus-4.webp" width="640" height="360" loading="lazy" alt=""><figcaption>t=62.300 s</figcaption></figure>
+        <figure class="it"><img src="film/motus-5.webp" width="640" height="360" loading="lazy" alt=""><figcaption>t=86.467 s</figcaption></figure>
+        <figure><img src="film/motus-6.webp" width="640" height="360" loading="lazy" alt=""><figcaption>t=97.100 s</figcaption></figure>
+        <figure><img src="film/motus-7.webp" width="640" height="360" loading="lazy" alt=""><figcaption>t=118.567 s</figcaption></figure>
+      </div></div>
+  </div>
+  <div class="plain">
+    <div><h3>It asks again when it isn't sure</h3><p>The agent says which moments it has seen, and gets others. Or it asks for a few large frames of a short stretch, to read small print.</p></div>
+    <div><h3>It listens</h3><p>Speech is written down on your machine. What is said about the question comes along with the frames, in the order it was said.</p></div>
+    <div><h3>It counts in your model's tokens</h3><p>Give it a budget in tokens instead of frames. It knows the published prices of a picture for Claude, GPT and Gemini.</p></div>
+  </div>
+</section>
+
+<section class="part" id="questions" data-tone="light">
+  <h2>Questions</h2>
+  <div class="faq">
+    <details><summary>Does my video leave my computer?</summary><p>MOTUS runs on your machine and doesn't send your video anywhere. The frames it picks go to whatever model your agent uses, like any picture you would attach.</p></details>
+    <details><summary>Do I need a graphics card?</summary><p>No. It runs on the processor. So far it is tested on one laptop with Linux; macOS and Windows come next.</p></details>
+    <details><summary>Which videos does it read?</summary><p>MP4, MOV, WebM and MKV with H.264, HEVC, VP9 or AV1, among others. It brings its own decoder.</p></details>
+    <details><summary>What will it cost?</summary><p>Nothing. MOTUS will be open source under the MIT licence. You pay for your model, as you do now, only for fewer pictures.</p></details>
+    <details><summary>When is it out?</summary><p>When the last tests are done and written up. There is no date yet. Everyone on the list gets one email that day.</p></details>
+    <details><summary>What happens to my email address?</summary><p>It sits in a small database at Cloudflare together with the time you signed up, the sentence you agreed to and, if you followed a special link, which one. No tracking, no cookies, no newsletter. You can take yourself off with one click, here or in the email.</p></details>
+    <details><summary>Is this a new idea?</summary><p>Parts of it are not. <a href="https://arxiv.org/abs/2602.13191">CoPE-VideoLM</a> feeds a video's own compression data to a model, and <a href="https://arxiv.org/abs/2611.36681">CodecSelect</a> chooses frames by it. To our knowledge, MOTUS is the first to put it all together for agents: sizes first, then a few looks, with sound and speech, for any model, without a graphics card.</p></details>
+    <details><summary>Is it related to the Motus world model?</summary><p>No. <a href="https://github.com/thu-ml/Motus">thu-ml/Motus</a> is a robotics project that happens to share the name.</p></details>
+  </div>
+</section>
+
+<section class="close" id="join" data-tone="dark">
+  <p class="word" id="closeword" aria-hidden="true">MOTUS</p>
+  <div class="pitch">
+    <h2>Get it the day it's out.</h2>
+    <div>
+        <form class="join" method="dialog" novalidate>
+          <label class="unseen" for="email-end">Your email address</label>
+          <div class="field"><input id="email-end" name="email" type="email" autocomplete="email" inputmode="email" placeholder="you@example.com" required><button type="submit">Join the waitlist</button></div>
+          <input class="trap" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+          <p class="note" role="status">One email when it's out. Nothing else.</p>
+        </form>
+    </div>
+  </div>
+  <footer>
+    <p>Made by <a href="https://github.com/mananbharti">Manan Bharti</a>. The film above is a made-up shop, drawn for this page.</p>
+  </footer>
+</section>
+</main>
+
+<template id="joined">
+  <div class="joined">
+    <p class="yes" tabindex="-1">You're on the list.</p>
+    <p class="ask">What would you point it at first?</p>
+    <div class="uses">
+      <button type="button" value="screens">Screen recordings</button>
+      <button type="button" value="meetings">Meetings</button>
+      <button type="button" value="lessons">Lessons</button>
+      <button type="button" value="cameras">Cameras</button>
+      <button type="button" value="film">Film</button>
+      <button type="button" value="other">Something else</button>
+    </div>
+    <p class="note" role="status">You'll get one email, when it's out. <button type="button" class="link leave">Take me off again</button></p>
+  </div>
+</template>
+</body>
+</html>
