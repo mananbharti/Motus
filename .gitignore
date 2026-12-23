@@ -30,8 +30,6 @@ dist/
 # Benchmark caches (frames, per-video analyses)
 /bench/cache/
 
-# LaTeX
-
 # Cloudflare's working files
 /site/.wrangler/
 /site/node_modules/

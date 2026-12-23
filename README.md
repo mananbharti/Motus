@@ -52,10 +52,10 @@ allocator chose its own sizes), and of those the budget buys 14 for N = 8 and 28
 
 ## Use it from an agent (MCP, stdio)
 
-Not on PyPI yet, so point the agent at this checkout:
+With [uv](https://docs.astral.sh/uv/getting-started/installation/) installed:
 
 ```
-claude mcp add motus -- uv run --directory /path/to/Motus motus-mcp
+claude mcp add motus -- uvx motus-mcp
 ```
 
 Hosts with a configuration file take the same command:
@@ -64,12 +64,14 @@ Hosts with a configuration file take the same command:
 {
   "mcpServers": {
     "motus": {
-      "command": "uv",
-      "args": ["run", "--directory", "/path/to/Motus", "motus-mcp"]
+      "command": "uvx",
+      "args": ["motus-mcp"]
     }
   }
 }
 ```
+
+From a checkout, it is `uv run --directory /path/to/Motus motus-mcp`.
 
 | Tool | |
 |---|---|
@@ -95,17 +97,17 @@ recognition with faster-whisper on the CPU when the `asr` extra is installed.
 ## Use it from the command line
 
 ```
-uv sync --extra bench
-uv run motus frames clip.mp4 --budget 16 --out frames/
-uv run motus frames lecture.mp4 --query "when is the proof finished?"
-uv run motus index lecture.mp4
-uv run motus overview lecture.mp4
-uv run motus probe clip.mp4 --detect          # what this file's codec gives away
+uv tool install motus-mcp                     # or: pip install motus-mcp
+motus frames clip.mp4 --budget 16 --out frames/
+motus frames lecture.mp4 --query "when is the proof finished?"
+motus index lecture.mp4
+motus overview lecture.mp4
+motus probe clip.mp4 --detect                 # what this file's codec gives away
 ```
 
 `--picker segments` is the allocator MOTUS started from, on codec statistics alone. The `asr`
-extra adds speech recognition (`uv sync --extra asr`); its model downloads on first use, or set
-`MOTUS_WHISPER_DIR` to a folder that holds `whisper-base/`.
+extra adds speech recognition (`uv tool install "motus-mcp[asr]"`). Its model downloads on first
+use, or set `MOTUS_WHISPER_DIR` to a folder that holds `whisper-base/`.
 
 ## How it chooses
 

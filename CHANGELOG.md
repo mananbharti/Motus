@@ -1,8 +1,9 @@
 # Changelog
 
-## 0.1.0 (not released yet)
+## 0.1.0 (in the making)
 
-First version.
+First version. A pre-release, 0.1.0a1, is on PyPI since 2026-12-23. The release itself follows
+when the held-out test has finished.
 
 - MCP server over stdio with eight tools: index a video, read its overview, get frames for a
   question, a range or a token budget, ask again without repeats, read and search the transcript.

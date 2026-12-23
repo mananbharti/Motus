@@ -1,6 +1,6 @@
 {
   "name": "motus-mcp",
-  "version": "0.1.0-dev.0",
+  "version": "0.1.0-alpha.1",
   "description": "Video input for AI agents, for few tokens: an MCP server that picks the frames that matter. Written in Python, started through uv.",
   "license": "MIT",
   "author": "Manan Bharti",

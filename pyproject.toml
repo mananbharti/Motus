@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "motus-mcp"
-version = "0.1.0.dev0"
+version = "0.1.0a1"
 description = "Video input for AI agents: finds the moments worth seeing from the compressed file, its sound and a few thumbnails, on the CPU, before any model sees the video."
 readme = "README.md"
 license = "MIT"
