@@ -1,0 +1,17 @@
+name: A better picker
+description: A function that catches more events in eight frames.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: code
+    attributes:
+      label: Your function
+      description: As in the challenge on the website, or a method for `bench/methods.py`.
+      render: js
+    validations: { required: true }
+  - type: textarea
+    id: score
+    attributes:
+      label: What it catches, and why it works
+      description: The output of `node site/judge.mjs YOUR-FILE`, or what the website said.
+    validations: { required: true }

@@ -1,0 +1,25 @@
+name: A video it gets wrong
+description: MOTUS missed the moment that mattered, was slow, or broke.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you ask, and what should the agent have seen?
+    validations: { required: true }
+  - type: input
+    id: video
+    attributes:
+      label: The video
+      description: A public link, or how long it is and what is on it. Please share only what is yours to share.
+  - type: textarea
+    id: probe
+    attributes:
+      label: What the file gives away
+      description: The output of `motus probe YOUR-VIDEO --detect`, if you can run it.
+      render: text
+  - type: input
+    id: where
+    attributes:
+      label: Your system and how you ran it
+      placeholder: Windows 11, Python 3.12, from Claude Code

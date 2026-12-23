@@ -1,5 +1,7 @@
 # MOTUS
 
+![The word MOTUS, made of the 3,600 frames of a two-minute video. An AI needs eight.](https://raw.githubusercontent.com/mananbharti/Motus/main/site/public/card.jpg)
+
 **Video input for AI agents, for few tokens.** MOTUS picks the moments of a video that a
 vision-language model should see, before any model sees it. It runs on the CPU, works with any
 model that takes images, and comes as an MCP server and a command-line tool.
@@ -15,8 +17,16 @@ changes in the sound, and speech that matches the question, count as well.
 > from development questions, on which the design was tuned; the held-out test is running, and
 > what it will decide was written down beforehand in [bench/PROTOCOL.md](bench/PROTOCOL.md).
 
+**You can make it better.** Send a video it gets wrong, bring an idea, or write a picker that
+catches more: no model and no graphics card needed. [CONTRIBUTING.md](CONTRIBUTING.md) shows how.
+And if you like where this is going, give it a star, so that others find it.
+
 Not affiliated with [thu-ml/Motus](https://github.com/thu-ml/Motus), an unrelated world-model
 project. The name is a working name and may change.
+
+Right answers in %, by a small model (Qwen3-VL-2B) on development questions. N is a budget in
+tokens: what N frames of 448 px cost. Frames are 320 px long unless a row says 448 (the first
+allocator chose its own sizes), and of those the budget buys 14 for N = 8 and 28 for N = 16.
 
 <!-- results:start -->
 
@@ -155,6 +165,12 @@ frame pickers of two published tools, rebuilt from their source at a pinned comm
   the same 4,256 of 5,299 candidates as the tool's own code on 18 videos.
 
 Only their choice of frames is compared, not their prompts or their agents.
+
+The recordings of `screens` and `talks` are drawn by a program and free to use. The videos and
+questions of [Video-MME](https://github.com/MME-Benchmarks/Video-MME) (academic research only, not
+to be passed on) and [EgoSchema](https://github.com/egoschema/EgoSchema) belong to others: `fetch`
+gets them from their publishers, and the result files here hold ids, letters and measurements,
+not their texts.
 
 ## What has not been tested
 
