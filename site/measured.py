@@ -1,7 +1,7 @@
 """Puts the benchmark's numbers on the website, or checks that they are there.
 
-    python site/numbers.py            # writes them into site/public/index.html
-    python site/numbers.py --check    # fails if the page says anything else
+    python site/measured.py            # writes them into site/public/index.html
+    python site/measured.py --check    # fails if the page says anything else
 
 Every measured number on the page carries ``data-n``, the name it has in ``paper/numbers/*.tex``,
 which ``bench.report`` writes from the result files. Shares of right answers are shown without
@@ -45,7 +45,7 @@ def main() -> None:
     after = fill(before, measured())
     if "--check" in sys.argv[1:]:
         if after != before:
-            raise SystemExit("the page's numbers differ from paper/numbers: run site/numbers.py")
+            raise SystemExit("the page's numbers differ from paper/numbers: run site/measured.py")
     elif after != before:
         PAGE.write_text(after)
     count = len(re.findall("data-n=", after))

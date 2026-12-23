@@ -138,17 +138,75 @@ def test_the_page_chooses_as_the_tool_does(tmp_path: Path) -> None:
         assert page["tokens"] == VENDORS["claude"].tokens(320, 180)
 
 
-# --- the waitlist ----------------------------------------------------------------------------
+# --- the waitlist, and the rules of the challenge --------------------------------------------
 
 
 @node
-def test_the_waitlist() -> None:
+@pytest.mark.parametrize("what", ["worker", "challenge"])
+def test_what_runs_behind_the_page(what: str) -> None:
     ran = subprocess.run(
-        ["node", "--test", str(ROOT / "tests" / "site" / "worker.test.mjs")],
+        ["node", "--test", str(ROOT / "tests" / "site" / f"{what}.test.mjs")],
         capture_output=True,
         text=True,
     )
     assert ran.returncode == 0, ran.stdout
+
+
+# --- the challenge ---------------------------------------------------------------------------
+
+CHALLENGE = json.loads((PUBLIC / "film" / "challenge.json").read_text())
+
+
+def _caught(film: dict, times: list[float]) -> int:
+    """The page's rules, written once more: judge() in site/public/js/challenge.js."""
+    fps, n = film["fps"], len(film["bytes"])
+    looks = [min(n - 1, max(0, int(t * fps + 0.02))) / fps for t in sorted(times)]
+    if max(np.diff([0, *looks, n / fps])) > CHALLENGE["steps"] * n / fps / CHALLENGE["n"] + 1 / fps:
+        return 0
+    return sum(any(a <= t <= b for t in looks) for a, b in film["events"])
+
+
+@node
+def test_the_ranking_of_the_challenge_is_counted() -> None:
+    films = CHALLENGE["films"]
+    events = sum(len(f["events"]) for f in films)
+    part = PAGE[PAGE.index('id="developers"') :].split("</section>")[0]
+    said = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", part))
+    assert f"on {len(films)} recordings that hide {events} short events" in said
+    shown = {
+        name: (int(count), float(wide))
+        for name, wide, count in re.findall(
+            r'value="(\w+)".*?width="([\d.]+)%".*?<b>(\d+)</b></button>', part
+        )
+    }
+    assert shown.keys() == {"best", "motus", "sizes", "even"}
+    for name, (count, wide) in shown.items():
+        assert sum(_caught(f, f[name]) for f in films) == count, name
+        assert abs(100 * count / events - wide) < 0.06, name
+    assert f"<b>{shown['motus'][0]}</b> <span>of {events} events caught by" in part
+    for name in ("best", "even"):  # what their code picks today, by the judge that people run
+        judge = ["node", str(SITE / "judge.mjs"), str(PUBLIC / "pickers" / f"{name}.js")]
+        ran = subprocess.run([*judge, "--picks"], capture_output=True, text=True, check=True)
+        for film, times in zip(films, json.loads(ran.stdout), strict=True):
+            assert np.allclose(film[name], times, atol=1e-3), name
+        ran = subprocess.run(judge, capture_output=True, text=True, check=True)
+        assert ran.stdout.splitlines()[-1].startswith(f"{shown[name][0]} of {events} events")
+
+
+@pytest.mark.skipif(not (ROOT / "data" / "screens" / "dev.json").exists(), reason="needs the data")
+def test_the_challenge_holds_what_the_benchmark_made() -> None:
+    made = json.loads((ROOT / "data" / "screens" / "dev.json").read_text())
+    known = {(r["kind"], r["minutes"]): r for r in made}
+    assert len(known) == len(CHALLENGE["films"]) == len(made)
+    for film in CHALLENGE["films"]:
+        record = known[film["kind"], film["minutes"]]
+        assert film["fps"] == record["fps"]
+        assert len(film["bytes"]) == record["fps"] * record["minutes"] * 60
+
+
+def test_the_flaw_that_the_page_admits(clip: Callable[[str], Path]) -> None:
+    video = read_tier0(clip("av1_mp4"), audio=False).video
+    assert f"that was {video.hidden.sum()} of {video.hidden.size} frames" in TEXT
 
 
 # --- what the page says ----------------------------------------------------------------------
@@ -159,7 +217,7 @@ def _clock(seconds: float) -> str:
 
 
 def test_measured_numbers_are_those_of_the_benchmark() -> None:
-    subprocess.run([sys.executable, str(SITE / "numbers.py"), "--check"], check=True)
+    subprocess.run([sys.executable, str(SITE / "measured.py"), "--check"], check=True)
 
 
 def test_the_film_shows_what_happened() -> None:

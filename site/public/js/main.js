@@ -2,7 +2,7 @@
 
 import "./join.js";
 import { keep } from "./keep.js";
-import { Reel, ease } from "./reel.js";
+import { Reel, STAR, ease } from "./reel.js";
 
 const root = document.documentElement;
 const $ = (id) => document.getElementById(id);
@@ -33,8 +33,9 @@ function bar() {
   const leaving = film && under.getBoundingClientRect().bottom < innerHeight - 8; // the stage moves off
   const light = film ? lit > 0.5 : under?.dataset.tone === "light" || under?.classList.contains("end");
   root.classList.toggle("over-light", light);
-  root.classList.toggle("over-page", live && (leaving || (!film && light)));
+  root.classList.toggle("over-page", live && (leaving || (!film && under?.id !== "join")));
   root.classList.toggle("at-close", under?.id === "join");
+  if (under && !film) root.classList.add("scrolled"); // on the stage, following the scroll says so
 }
 addEventListener("scroll", bar, { passive: true });
 addEventListener("resize", bar);
@@ -249,6 +250,11 @@ async function start() {
     if (running && still() && here.contains(e.target) && !e.target.closest("form, button, input, a")) show.ring(...over(e));
   });
 
+  // all frames make a star while the pointer is on a link to give one
+  const starred = (e) => e.target.closest?.(".star");
+  addEventListener("pointerover", (e) => running && still() && starred(e) && show.text !== STAR && show.write(STAR));
+  addEventListener("pointerout", (e) => starred(e) && !starred({ target: e.relatedTarget ?? document }) && show.text === STAR && show.write(word));
+
   // words of one's own
   const speller = $("speller");
   speller.firstElementChild.addEventListener("click", () => {
@@ -325,16 +331,17 @@ function picture(show, word, link) {
   out.toBlob((blob) => keep(blob, `motus-${word.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-")}.png`, link));
 }
 
-// the demo with the page, so that a file can be dropped at any time; the game, which loads a
-// video, once it is near
+// the demo with the page, so that a file can be dropped at any time; the game and the challenge,
+// which load recordings, once they are near
 const get = (file) => import(file).catch((e) => console.error(e));
 if (document.readyState === "complete") get("./yours.js");
 else addEventListener("load", () => get("./yours.js"));
-new IntersectionObserver((entries, me) => {
-  if (!entries.some((e) => e.isIntersecting)) return;
-  me.disconnect();
-  get("./game.js");
-}, { rootMargin: "120%" }).observe($("game"));
+for (const [id, file] of [["game", "./game.js"], ["developers", "./build.js"]])
+  new IntersectionObserver((entries, me) => {
+    if (!entries.some((e) => e.isIntersecting)) return;
+    me.disconnect();
+    get(file);
+  }, { rootMargin: "120%" }).observe($(id));
 
 if (root.classList.contains("live"))
   start().catch((e) => {

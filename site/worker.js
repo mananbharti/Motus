@@ -1,15 +1,19 @@
-// The waitlist's three requests. Everything else on the site is a file, served without this code,
-// so that a busy day uses up neither the free plan's requests nor its database reads.
+// The waitlist's requests, and the box for ideas. Everything else on the site is a file, served
+// without this code, so that a busy day uses up neither the free plan's requests nor its database
+// reads.
 //
-//   POST /api/join  {email, agreed, came?, trap, ms}  -> {ok, key}
-//   POST /api/about {key, use}                        -> {ok}
-//   POST /api/leave {key}                             -> {ok}
+//   POST /api/join  {email, agreed, came?, trap, ms}      -> {ok, key}
+//   POST /api/about {key, use}                            -> {ok}
+//   POST /api/leave {key}                                 -> {ok}
+//   POST /api/idea  {text, name?, came?, trap, ms}        -> {ok}
 //
 // Whether an address was already on the list is never told: the answer is the same either way, and
-// signing up again gives back the same key, so "take me off" works from every browser that did.
+// signing up again gives back the same key, so every browser that did can delete the address.
 // No IP address, browser or place is stored.
 
 const LONGEST = 254; // characters in an email address
+const IDEA = 2000; // characters in an idea
+const IDEAS = 500; // a day, so that nobody can fill the free plan's database with them
 const USES = ["screens", "meetings", "lessons", "cameras", "film", "other"];
 const SOON = 1200; // ms: nobody reads and fills in the form faster than this
 const HEADERS = {
@@ -68,7 +72,21 @@ async function leave(db, asked) {
   return say(200, { ok: true });
 }
 
-const DOES = { "/api/join": join, "/api/about": about, "/api/leave": leave };
+async function idea(db, asked) {
+  const text = short(asked.text, IDEA + 1);
+  if (!text || text.length < 3) return no(422, "Write a few words first.");
+  if (text.length > IDEA) return no(413, "That's too long. 2,000 characters fit.");
+  if (asked.trap || !(asked.ms >= SOON)) return say(200, { ok: true });
+  const { today } = await db.prepare("select count(*) as today from ideas where sent >= date('now')").first();
+  if (today >= IDEAS) return no(429, "That's all the ideas we can take today. Please open an issue on GitHub instead.");
+  await db
+    .prepare("insert into ideas (text, name, came) values (?, ?, ?)")
+    .bind(text, short(asked.name, 60), short(asked.came, 40))
+    .run();
+  return say(200, { ok: true });
+}
+
+const DOES = { "/api/join": join, "/api/about": about, "/api/leave": leave, "/api/idea": idea };
 
 export default {
   async fetch(request, env) {
@@ -88,7 +106,7 @@ export default {
     let asked;
     try {
       const text = await request.text();
-      if (text.length > 2000) return no(413, "That's too long.");
+      if (text.length > 6000) return no(413, "That's too long.");
       asked = JSON.parse(text);
     } catch {
       return no(400, "Send JSON.");

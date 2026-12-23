@@ -1,4 +1,4 @@
-// The waitlist's three requests, against the SQLite stand-in for the database: node --test
+// The waitlist's requests, against the SQLite stand-in for the database: node --test
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -78,7 +78,7 @@ test("what isn't a sign-up from the site is refused", async () => {
   assert.equal((await post("/api/join", { ...GOOD, email: "ada" })).status, 422);
   assert.equal((await post("/api/join", "{")).status, 400);
   assert.equal((await post("/api/join", "null")).status, 400);
-  assert.equal((await post("/api/join", { ...GOOD, came: "x".repeat(3000) })).status, 413);
+  assert.equal((await post("/api/join", { ...GOOD, came: "x".repeat(6000) })).status, 413);
   assert.equal((await post("/api/join", GOOD, { "content-type": "text/plain" })).status, 415);
   assert.equal((await post("/api/join", GOOD, { origin: "https://elsewhere.example" })).status, 403);
   assert.equal((await post("/api/join", GOOD, { origin: HOME })).status, 200);
@@ -105,6 +105,32 @@ test("too many tries, and a database that is down", async () => {
   console.error = error;
   assert.equal(status, 503);
   assert.doesNotMatch(why, /table/);
+});
+
+test("ideas are kept with a name only if one is given, and never with an address", async () => {
+  const { env, post } = list();
+  const ideas = () => env.DB.db.prepare("select * from ideas").all();
+  const good = { text: "  Find the moment a test\nturned red.  ", name: "ada", came: "hn", trap: "", ms: 9000 };
+  assert.deepEqual(await post("/api/idea", good), { status: 200, ok: true });
+  assert.equal((await post("/api/idea", { ...good, name: " ", came: undefined })).ok, true);
+  assert.deepEqual(ideas().map((x) => [x.text, x.name, x.came]), [["Find the moment a test\nturned red.", "ada", "hn"], ["Find the moment a test\nturned red.", null, null]]);
+  assert.deepEqual(Object.keys(ideas()[0]).sort(), ["came", "id", "name", "sent", "text"]);
+  assert.equal((await post("/api/idea", { ...good, text: "é".repeat(2000) })).status, 200);
+  for (const [bad, status] of [[{ text: "" }, 422], [{ text: " a " }, 422], [{ text: 7 }, 422], [{ text: "x".repeat(2001) }, 413]])
+    assert.equal((await post("/api/idea", { ...good, ...bad })).status, status);
+  for (const program of [{ trap: "x" }, { ms: 10 }]) assert.equal((await post("/api/idea", { ...good, ...program })).status, 200);
+  assert.equal(ideas().length, 3);
+});
+
+test("a day has room for so many ideas, and the next day for more", async () => {
+  const { env, post } = list();
+  const good = { text: "Read the small print.", trap: "", ms: 9000 };
+  const fill = env.DB.db.prepare("insert into ideas (text) values ('x')");
+  for (let i = 0; i < 499; i++) fill.run();
+  assert.equal((await post("/api/idea", good)).status, 200);
+  assert.equal((await post("/api/idea", good)).status, 429);
+  env.DB.db.exec("update ideas set sent = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 day')");
+  assert.equal((await post("/api/idea", good)).status, 200);
 });
 
 test("everything that isn't a request to the list is left to the files", async () => {

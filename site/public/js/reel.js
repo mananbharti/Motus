@@ -230,28 +230,36 @@ const CUBE = (() => {
 
 // --- the word --------------------------------------------------------------------------------
 
+export const STAR = "★"; // drawn here, because the page's fonts have none
+
 /** ``n`` places that spell ``text`` as large as fits a box of ``wide`` x ``high``, in reading
  *  order from left to right, and the size of one tile. A word is never broken; where a line
  *  leaves much of the box empty, as on a phone, its letters are drawn up to 1.4 times as tall. */
 export function spell(text, wide, high, n, face = "Red Hat Display") {
-  const size = 200, gap = 0.79 * size;
+  const star = text === STAR, size = star ? 500 : 200, gap = 0.79 * size;
   const canvas = document.createElement("canvas");
   let g = canvas.getContext("2d", { willReadFrequently: true });
   const font = `900 ${size}px "${face}", "Arial Black", sans-serif`;
   g.font = font;
   const tight = -0.045 * size;
-  const measure = (s) => [...s].reduce((x, c) => x + g.measureText(c).width + tight, -tight);
+  const measure = (s) => (star ? 0.76 * size : [...s].reduce((x, c) => x + g.measureText(c).width + tight, -tight));
   const lines = split(text, (line) => wide / measure(line), high / gap);
   const widest = Math.max(...lines.map(measure), 1);
   const empty = (high / wide) * (widest / (0.72 * size)); // lines of capitals that the box has room for
-  const tall = lines.length > 1 ? 1 : Math.min(1.4, Math.max(1, empty / 2));
+  const tall = star || lines.length > 1 ? 1 : Math.min(1.4, Math.max(1, empty / 2));
   canvas.width = Math.ceil(widest + 24);
   canvas.height = Math.ceil((gap * lines.length + 24) * tall);
   g = canvas.getContext("2d", { willReadFrequently: true });
   g.font = font;
   g.textBaseline = "alphabetic";
   g.scale(1, tall);
-  lines.forEach((line, row) => {
+  if (star) {
+    for (let i = 0; i < 10; i++) {
+      const far = (i % 2 ? 0.17 : 0.4) * size, turn = (i * Math.PI) / 5;
+      g.lineTo(12 + 0.38 * size + far * Math.sin(turn), 12 + 0.4 * size - far * Math.cos(turn));
+    }
+    g.fill();
+  } else lines.forEach((line, row) => {
     let x = 12;
     for (const c of line) {
       g.fillText(c, x, 12 + gap * row + 0.735 * size);

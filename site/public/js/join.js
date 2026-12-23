@@ -3,7 +3,8 @@
 const KEEP = "motus-waitlist"; // where this browser remembers its key to the list, and the answer
 const opened = performance.now();
 const forms = [...document.querySelectorAll("form.join")];
-const closed = document.querySelector('meta[name="waitlist"]')?.content; // why nobody can join now, if so
+const forget = document.getElementById("forget"); // with the answer about what happens to an address
+export const closed = document.querySelector('meta[name="waitlist"]')?.content; // why nobody can join now, if so
 const say = (what) => window.dispatchEvent(new CustomEvent("waitlist", { detail: what }));
 
 const memory = {
@@ -11,7 +12,7 @@ const memory = {
   set(...what) { try { what.length ? localStorage.setItem(KEEP, what.join(" ")) : localStorage.removeItem(KEEP); } catch { /* private window */ } },
 };
 
-async function post(what, body) {
+export async function post(what, body) {
   let answer;
   try {
     answer = await fetch(`/api/${what}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -43,28 +44,33 @@ function welcome(key, focus) {
           note.textContent = e.message;
         }
       });
-    card.querySelector(".leave").addEventListener("click", async (event) => {
-      event.target.disabled = true;
-      try {
-        await post("leave", { key });
-        memory.set();
-        for (const f of forms) {
-          f.parentElement.querySelector(".joined")?.remove();
-          f.hidden = false;
-          f.querySelector(".note").textContent = "You're off the list, and your address is deleted.";
-        }
-        form.querySelector("input").focus({ preventScroll: true });
-        say("left");
-      } catch (e) {
-        event.target.disabled = false;
-        note.firstChild.textContent = `${e.message} `;
-      }
-    });
     form.hidden = true;
     form.after(card);
     if (form === focus) card.querySelector(".yes").focus({ preventScroll: true });
   }
+  forget.hidden = false;
+  forget.disabled = false;
+  forget.nextElementSibling.textContent = "";
 }
+
+forget.addEventListener("click", async () => {
+  const note = forget.nextElementSibling;
+  forget.disabled = true;
+  try {
+    await post("leave", { key: memory.get()[0] });
+    memory.set();
+    for (const form of forms) {
+      form.parentElement.querySelector(".joined")?.remove();
+      form.hidden = false;
+    }
+    note.textContent = "Your address is deleted.";
+    forget.hidden = true;
+    say("left");
+  } catch (e) {
+    forget.disabled = false;
+    note.textContent = e.message;
+  }
+});
 
 for (const form of forms) {
   const [field, button, note] = [form.elements.email, form.querySelector("[type=submit]"), form.querySelector(".note")];
