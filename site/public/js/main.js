@@ -57,8 +57,15 @@ async function start() {
   canvas.setAttribute("aria-hidden", "true");
   const [stage, reel, close] = [$("stage"), $("reel"), $("join")];
   stage.prepend(canvas);
-  // phones take the graphics away from pages in the background, and may give them back
-  canvas.addEventListener("webglcontextlost", (e) => e.preventDefault());
+  // phones take the graphics away from pages in the background, and mostly give them back
+  canvas.addEventListener("webglcontextlost", (e) => {
+    e.preventDefault();
+    setTimeout(() => { // or they don't
+      running = false;
+      watch.disconnect();
+      plain();
+    }, 4000);
+  });
   canvas.addEventListener("webglcontextrestored", () => location.reload());
   const show = new Reel(canvas, film, { frames, slit, start: begin, motus, even });
   const acts = [...document.querySelectorAll(".act")];
@@ -311,6 +318,14 @@ function quiet(show) {
   return best - (length >> 1);
 }
 
+/** The same story, as an ordinary page. */
+function plain() {
+  root.classList.remove("live");
+  document.querySelector(":is(.stage, .close) > canvas")?.remove();
+  for (const act of document.querySelectorAll(".act")) act.inert = false;
+  bar();
+}
+
 /** The word as it stands, as a picture to keep, or to share with a link. */
 function picture(show, word, link) {
   const { canvas, box, places } = show, r = places.word, k = canvas.width / box.width;
@@ -346,6 +361,5 @@ for (const [id, file] of [["game", "./game.js"], ["developers", "./build.js"]])
 if (root.classList.contains("live"))
   start().catch((e) => {
     console.error(e);
-    root.classList.remove("live"); // the same story, as an ordinary page
-    for (const a of document.querySelectorAll(".act")) a.inert = false;
+    plain();
   });

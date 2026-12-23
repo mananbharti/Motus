@@ -164,7 +164,10 @@ async function start(name) {
   for (const b of starts.children) b.setAttribute("aria-pressed", b.value === name);
   paint();
 }
-for (const b of starts.children) b.addEventListener("click", () => start(b.value).then(() => say("")).catch(() => say("That didn't load. Please try again.", true)));
+let coming; // the code that was asked for last, if it is still on its way
+for (const b of starts.children) b.addEventListener("click", () => {
+  coming = start(b.value).then(() => say("")).catch(() => say("That didn't load. Please try again.", true));
+});
 
 let leaving = false; // after Escape, the Tab key leaves the editor instead of indenting
 area.addEventListener("input", () => {
@@ -218,6 +221,7 @@ function letter(code, score) {
 }
 
 async function go() {
+  await coming;
   if (button.disabled) return;
   const code = area.value;
   button.disabled = true;
