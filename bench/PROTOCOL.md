@@ -151,3 +151,16 @@ by a test.
 
 **Order.** Times are measured before the 8B model is tested, not after, so that a complete set of
 results exists as early as possible.
+
+**Answers that were not read.** Replies end after 16 tokens. Where one named a letter and went on
+to repeat that option until it was cut off, it was read as no answer, so as wrong, if the words of
+the option held another letter standing alone. In EgoSchema that is common: "C" is the person with
+the camera. It met 560 of the 6,027 EgoSchema answers there were by then, all of the form "E. C
+puts the" where option E begins with just these words; on Video-MME, screens and talks it met none,
+in development and in the test. The reader now accepts the beginning of the letter's own option.
+All stored replies are read again with it, for every method alike (`bench.share`), before anything
+is scored. It was found while counting which result files repeat the datasets' texts; nobody had
+looked at a score.
+
+**Texts left out.** The terms of Video-MME forbid passing on any part of it. In the result files
+here a reply to a question of Video-MME or EgoSchema is therefore cut to the letter it was read as.

@@ -106,7 +106,8 @@ def parse_answer(text: str, options: tuple[str, ...]) -> str | None:
     """The option letter a reply picks, or None when it is missing or ambiguous.
 
     Accepts a bare letter ("B", "(B)", "B."), a letter after "The answer is", a letter followed
-    by its own option text, the text of exactly one option, or prose naming exactly one letter.
+    by its own option text (or by the first words of it: replies are cut short), the text of
+    exactly one option, or prose naming exactly one letter.
     """
     letters = LETTERS[: len(options)]
     bodies = {letters[i]: _norm(_body(o)) for i, o in enumerate(options)}
@@ -123,8 +124,7 @@ def parse_answer(text: str, options: tuple[str, ...]) -> str | None:
     m = re.match(rf"^[\(\[]?([{letters}])(?:[\)\]\.:,]|\s|$)", s)
     if m:
         letter = m.group(1)
-        rest = s[m.end() :].strip(" )]:,")
-        if not rest or _norm(rest) == bodies[letter] or named <= {letter}:
-            return letter
-        return None
+        rest = _norm(s[m.end() :].strip(" )]:,"))
+        cut = len(rest.split()) > 2 and bodies[letter].startswith(rest)
+        return letter if rest == bodies[letter] or cut or named <= {letter} else None
     return named.pop() if len(named) == 1 else None

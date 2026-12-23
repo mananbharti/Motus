@@ -243,6 +243,10 @@ def test_parse_answer_egoschema_names() -> None:
     options = ("A. C is cooking.", "B. C is doing laundry.", "C. C cleans.", "D. C sleeps.")
     assert prompt.parse_answer("C is cooking.", options) == "A"  # "C" is the camera wearer
     assert prompt.parse_answer("C", options) == "C"
+    assert prompt.parse_answer("B. C is doing", options) == "B"  # cut after so many tokens
+    assert prompt.parse_answer("B. C is cooking", options) is None  # the words of another one
+    assert prompt.parse_answer("B. C", options) is None  # too little to tell
+    assert prompt.parse_answer("B.", options) == "B"
 
 
 def test_spread_tells_luck_from_a_real_difference() -> None:
