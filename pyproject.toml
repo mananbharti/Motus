@@ -39,11 +39,11 @@ bench = [
     "packaging>=24",
     "pandas>=2.2",
     "pyarrow>=16",
-
 ]
 
 [project.urls]
 Homepage = "https://github.com/mananbharti/Motus"
+Documentation = "https://github.com/mananbharti/Motus/blob/main/docs/how-it-works.md"
 Issues = "https://github.com/mananbharti/Motus/issues"
 Changelog = "https://github.com/mananbharti/Motus/blob/main/CHANGELOG.md"
 

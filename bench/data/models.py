@@ -27,8 +27,8 @@ MODELS: dict[str, list[tuple[str, str]]] = {
         ("Qwen/Qwen3-VL-8B-Instruct-GGUF", "Qwen3VL-8B-Instruct-Q4_K_M.gguf"),
         ("Qwen/Qwen3-VL-8B-Instruct-GGUF", "mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf"),
     ],
-    # faster-whisper's CTranslate2 conversion of Whisper base (master doc 5.4: the ASR fallback
-    # for videos without subtitles). WhisperModel() loads it from the folder.
+    # faster-whisper's CTranslate2 conversion of Whisper base, for videos without subtitles.
+    # WhisperModel() loads it from the folder.
     "whisper-base": [
         ("Systran/faster-whisper-base", name)
         for name in ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt")

@@ -1,20 +1,20 @@
-# Helping with MOTUS
+# Contributing to MOTUS
 
-You don't have to know codecs or Python to help. The most useful things, easiest first:
+Thank you for helping. You don't have to know codecs, or even Python:
 
-- **Say what goes wrong.** Which video, what you asked, what the agent should have seen. A link or
-  a few seconds of screen recording is enough. [Tell us](https://github.com/mananbharti/Motus/issues/new/choose).
-- **Bring an idea** for what an agent should get out of a video.
-- **Pick better.** Write a function that chooses eight frames, and see at once what it catches.
-  Below, in JavaScript or in Python.
-- **Take a known gap** from the list at the end.
+- **Report a video it gets wrong.** Which video, what you asked, and what the agent should have seen.
+  A link or a few seconds of screen recording is enough.
+  [Open an issue](https://github.com/mananbharti/Motus/issues/new/choose).
+- **Suggest** what an agent should get out of a video.
+- **Take an issue** that is
+  [waiting for somebody](https://github.com/mananbharti/Motus/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
+  Say so in a comment, so that nobody does it twice.
+- **Write a better frame picker.** Below.
 
-If you like the project, a star on GitHub helps others find it.
+## Set up
 
-## Set it up
-
-You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/). Node.js 22.13 or newer runs the
-tests of the website; without it they are skipped.
+You need Python 3.11 or newer and [uv](https://docs.astral.sh/uv/). With Node.js, the tests of the npm
+launcher run as well.
 
 ```bash
 git clone https://github.com/mananbharti/Motus
@@ -23,39 +23,33 @@ uv sync --extra bench
 uv run pytest -q
 ```
 
-The tests make their own small videos, so nothing else is downloaded. Before you send a change:
+The tests make their own small videos, so nothing else is downloaded. To try your copy in an agent,
+start it with `uv run --directory /path/to/Motus motus-mcp`.
+
+| Folder | |
+|---|---|
+| `src/motus/` | the tool: `server.py` (MCP), `cli.py`, `scout.py` (the picker), `bitstream/` (codecs) |
+| `tests/` | tests of the tool and of the benchmark |
+| `bench/` | the [benchmark](bench/README.md) |
+| `docs/` | [how MOTUS chooses](docs/how-it-works.md) |
+| `npm/` | a small launcher, for `npx motus-mcp` |
+
+## Before you open a pull request
 
 ```bash
-uv run ruff check . && uv run ruff format . && uv run mypy
+uv run ruff check . && uv run ruff format . && uv run mypy && uv run pytest -q
 ```
 
-So far MOTUS has only been run on Linux with Python 3.12. If something breaks on your machine, that
-is worth an issue by itself.
+- One topic per pull request, with a test that fails without it.
+- If it changes which frames are picked, add what `python -m bench.screens --hits` says before and
+  after, including what got worse.
+- If users will notice it, add a line to the [changelog](CHANGELOG.md). Whoever sends a picker, a fix
+  or an idea that goes in is named there.
 
-## A better picker, in a few lines of JavaScript
+## A better frame picker
 
-The project's website, which isn't online yet, runs your function in the browser and shows what it
-catches. Start it on your machine, then open http://localhost:8787/#developers:
-
-```bash
-node site/dev.mjs 8787
-```
-
-The same judge works on the command line:
-
-```bash
-node site/judge.mjs site/public/pickers/best.js
-```
-
-Your file holds one function, `pick(frames, n, gap)`. It gets the time, the bytes and the keyframe
-flag of every frame, and returns `n` times. It is tried on 24 synthetic screen recordings with 72
-short events. No stretch may stay longer than `gap` seconds without a look, or the recording counts
-for nothing: an agent's next question may be about anything.
-
-## A better picker, in Python
-
-In Python a picker sees more: the picture, the sound, the transcript and the question. No model and
-no graphics card is needed to see which events it catches.
+A picker sees the frame sizes, the picture, the sound, the transcript and the question. Which events it
+catches can be seen without a model or a graphics card.
 
 1. Draw the recordings, once. Plan for 20 minutes with four cores, and 0.5 GB. Those in VP9 can come
    out a little different from ours, which may move a count by one or two:
@@ -89,34 +83,27 @@ no graphics card is needed to see which events it catches.
    uv run python -m bench.screens --hits bench/results/mine
    ```
 
-Whether a model then answers more questions right takes a graphics card with 8 GB and the
-downloads in the [README](README.md#reproduce-the-benchmark). If you have neither, send the picker
-anyway, and we run it.
+Whether a model then answers more questions right takes a graphics card with 8 GB and
+[the downloads](bench/README.md#run-it-yourself). If you have neither, send the picker anyway, and we
+run it.
 
-## What counts as better
+### What counts as better
 
-MOTUS was tuned on the development recordings, so doing well there is only the ticket in. A picker
-goes in when it also holds up on recordings nobody tuned on, and doesn't lose on ordinary films and
-lectures. The rules we keep to, and ask you to keep to:
+MOTUS was tuned on the development recordings, so doing well there is only the ticket in. A picker goes
+in when it also holds up on recordings nobody tuned on, and doesn't lose on ordinary films and lectures.
+The rules we keep to, and ask you to keep to:
 
-- Never choose anything by looking at the test split. [bench/PROTOCOL.md](bench/PROTOCOL.md) says
-  what was fixed when, and what went wrong.
+- Never choose anything by looking at the test split. The [protocol](bench/PROTOCOL.md) says what was
+  fixed when, and what went wrong.
 - Compare at equal tokens, not at equal frames.
 - Report what got worse along with what got better.
-- Numbers in the README and on the website come from the result files in `bench/results/`, never by
-  hand.
+- Results in the documentation come out of `bench.report`, never by hand.
 
-Whoever sends a picker, a fix or an idea that goes in is named in the [changelog](CHANGELOG.md).
+## Releases
 
-## Known gaps
-
-| Where | What | How hard |
-|---|---|---|
-| `src/motus/bitstream/vp9.py`, `av1.py` | A packet can hold a hidden frame and a shown one. It is taken for hidden as a whole, so the shown frame is skipped: 48 of 192 in the small AV1 test clip. | medium |
-| anywhere | Never tried on macOS or Windows. | easy to find out |
-| `src/motus/tokens.py` | Prices of models other than Claude, GPT and Gemini. | easy |
-| `src/motus/scout.py` | Pages that scroll: everything moves, sizes say little, and MOTUS does no better than even spacing. | hard |
-| `src/motus/scout.py` | Moments just after a cut are sometimes still smeared: 4.8% of the frames MOTUS sends of ordinary videos, 1.1% with even spacing (development set). | medium |
+The version stands in `pyproject.toml`, `src/motus/__init__.py` and, in npm's form, `npm/package.json`.
+Give it a section in the changelog, run `uv lock`, and push a tag such as `v0.1.0`. The
+[release workflow](.github/workflows/release.yml) does the rest.
 
 ## Small print
 

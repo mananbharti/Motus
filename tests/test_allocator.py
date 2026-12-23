@@ -154,7 +154,7 @@ def test_uniform_baseline() -> None:
 
 
 def test_one_hour_allocation_is_fast() -> None:
-    # Gate P0 asks for < 50 ms on a 1-hour video; the bound here only catches regressions.
+    # The goal is 50 ms for a video of an hour; the bound here only catches regressions.
     n = 30 * 3600
     t = np.arange(n) / 30.0
     nov = np.random.default_rng(1).standard_normal(n)

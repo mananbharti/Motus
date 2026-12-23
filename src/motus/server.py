@@ -45,7 +45,7 @@ from motus.scout import Scout
 from motus.tokens import VENDORS, roomiest
 from motus.transcript import search
 
-HOW = "https://github.com/mananbharti/Motus#use-it-from-an-agent-mcp-stdio"
+HOW = "https://github.com/mananbharti/Motus#quick-start"
 
 INSTRUCTIONS = f"""{PROJECT_NAME} lets you watch a video for few tokens. On CPU, it finds the
 moments worth seeing from the compressed file, some thumbnails and the soundtrack, and sends you
