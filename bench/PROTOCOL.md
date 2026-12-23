@@ -166,3 +166,12 @@ looked at a score.
 here a reply to a question of Video-MME or EgoSchema is therefore cut to the letter it was read as.
 For the same reason the history of this repository was written anew once, before it was first made
 public: authors, dates and messages stayed, and commit ids in the run records were translated.
+
+**Recordings drawn again.** `bench.screens` draws the same pictures and questions every time, but the
+VP9 encoder, with its row threading on, doesn't always write the same bytes. Drawing the development
+recordings a second time on the same laptop gave 22 of 24 with every frame's bytes the same, and two
+of the six in VP9 with small differences. With eight frames MOTUS then caught 34 of the 72 events
+instead of 33, `motus-fast` 30 instead of 28, even spacing 9 both times. All results here come from
+one set of files, whose checksums are in `bench/splits/recordings_v1.sha256`
+(`cd data && sha256sum -c ../bench/splits/recordings_v1.sha256`). New recordings will be drawn with
+row threading off, which gave the same file in 12 of 12 tries.

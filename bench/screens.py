@@ -11,10 +11,10 @@ editor and a web page run for 2 to 16 minutes, each with three events that stay 
 at other moments of the same video, so neither a guess nor the rest of the video gives it away.
 
 Everything is drawn from a seed in the video's name: there is nothing to license, and anyone can
-build the same recordings again. They are synthetic, and results on them are reported as that:
-they say how well a method catches brief events on a quiet screen, not how agents do on real
-recordings. The questions are fixed here before any method runs; the dev and the test split
-share no seed.
+build the same recordings again (those in VP9 up to small differences, see PROTOCOL.md). They are
+synthetic, and results on them are reported as that: they say how well a method catches brief
+events on a quiet screen, not how agents do on real recordings. The questions are fixed here before
+any method runs; the dev and the test split share no seed.
 """
 
 from __future__ import annotations
