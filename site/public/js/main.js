@@ -325,13 +325,16 @@ function picture(show, word, link) {
   out.toBlob((blob) => keep(blob, `motus-${word.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-")}.png`, link));
 }
 
-// the game and the demo, once they are near
-for (const [id, file] of [["game", "./game.js"], ["yours", "./yours.js"]])
-  new IntersectionObserver((entries, me) => {
-    if (!entries.some((e) => e.isIntersecting)) return;
-    me.disconnect();
-    import(file).catch((e) => console.error(e));
-  }, { rootMargin: "120%" }).observe($(id));
+// the demo with the page, so that a file can be dropped at any time; the game, which loads a
+// video, once it is near
+const get = (file) => import(file).catch((e) => console.error(e));
+if (document.readyState === "complete") get("./yours.js");
+else addEventListener("load", () => get("./yours.js"));
+new IntersectionObserver((entries, me) => {
+  if (!entries.some((e) => e.isIntersecting)) return;
+  me.disconnect();
+  get("./game.js");
+}, { rootMargin: "120%" }).observe($("game"));
 
 if (root.classList.contains("live"))
   start().catch((e) => {

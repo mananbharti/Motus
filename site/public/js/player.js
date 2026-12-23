@@ -9,13 +9,27 @@ export const clock = (s) => {
   return `${h ? `${h}:${String(m).padStart(2, "0")}` : m}:${String(whole % 60).padStart(2, "0")}`;
 };
 
+/** Resolves once the video shows the frame of this time. Safari says "seeked" before it does. */
+const shown = (video, time) =>
+  new Promise((done) => {
+    const late = setTimeout(done, 250);
+    const ask = () => video.requestVideoFrameCallback((_, { mediaTime }) => (Math.abs(mediaTime - time) < 0.1 ? (clearTimeout(late), done()) : ask()));
+    ask();
+  });
+
 /** A video that can be asked for the picture at any time. ``src``: an address or a blob's. */
 export class Reader {
   constructor(src) {
-    this.video = Object.assign(document.createElement("video"), { muted: true, playsInline: true, preload: "auto", src });
+    this.video = Object.assign(document.createElement("video"), { className: "reader", muted: true, playsInline: true, preload: "auto", tabIndex: -1, src });
+    this.video.setAttribute("aria-hidden", "true");
+    document.body.append(this.video); // Safari's engine has no picture of a video that is not in the page
     this.ready = new Promise((done, failed) => {
-      this.video.addEventListener("loadeddata", () => (this.video.videoWidth ? done() : failed(new Error("no picture"))), { once: true });
-      this.video.addEventListener("error", () => failed(new Error(this.video.error?.message ?? "cannot play")), { once: true });
+      const { video } = this;
+      video.addEventListener("loadeddata", () => (video.videoWidth ? done() : failed(new Error("no picture"))), { once: true });
+      video.addEventListener("error", () => failed(new Error(video.error?.message ?? "cannot play")), { once: true });
+      // an iPhone may load nothing until the video plays
+      setTimeout(() => video.readyState < 2 && video.isConnected && video.play().then(() => video.pause(), () => {}), 1500);
+      setTimeout(() => failed(new Error("cannot open")), 30000);
     });
     this.ready.catch(() => {});
     this.turn = Promise.resolve();
@@ -32,11 +46,11 @@ export class Reader {
       await new Promise((done, failed) => {
         const stop = setTimeout(() => failed(new Error("The browser took too long to find that moment.")), 20000);
         video.addEventListener("seeked", () => (clearTimeout(stop), done()), { once: true });
-        const shown = SAFARI && video.requestVideoFrameCallback && new Promise((ok) => video.requestVideoFrameCallback(ok));
+        const picture = SAFARI && video.requestVideoFrameCallback && shown(video, time);
         video.currentTime = time;
-        this.shown = shown;
+        this.picture = picture;
       });
-      if (this.shown) await Promise.race([this.shown, wait(150)]); // seeked comes before the picture there
+      if (this.picture) await this.picture;
       return then(video);
     });
     this.turn = job.catch(() => {});
@@ -50,6 +64,7 @@ export class Reader {
   close() {
     this.video.removeAttribute("src");
     this.video.load();
+    this.video.remove();
   }
 }
 

@@ -194,14 +194,15 @@ figcaption { font: 500 14px/1.3 var(--mono); margin-top: 7px; opacity: 0.8; }
 .stamps i { display: block; aspect-ratio: var(--shape, 16 / 9); border-radius: 4px; background: #ededf0; transition: opacity 0.4s; }
 .stamps canvas { display: block; width: 100%; border-radius: 4px; }
 .unseen-by-us > :not(.line) { display: none; }
+.reader { position: fixed; left: 0; top: 0; width: 2px; height: 2px; opacity: 0.01; z-index: -1; pointer-events: none; }
 .stamps.sorted i { opacity: 0.4; }
 .stamps.sorted i.kept { opacity: 1; box-shadow: 0 0 0 3px var(--red); }
 .found h3 { font-size: clamp(26px, 2.6vw, 38px); }
 .found .theirs { margin-bottom: 26px; }
 .found > h3 { margin-top: 64px; }
 .over { display: flex; flex-wrap: wrap; gap: 16px 40px; align-items: end; justify-content: space-between; margin-top: 54px; }
-.count { border: 0; margin: 0; padding: 0; display: flex; align-items: center; gap: 6px; }
-.count legend { float: left; padding: 0; margin-right: 12px; font-weight: 600; }
+.count { display: flex; align-items: center; gap: 6px; }
+.count b { margin-right: 12px; font-weight: 600; }
 .count label { position: relative; }
 .count input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
 .count span { display: grid; place-items: center; min-width: 48px; height: 44px; border-radius: 10px; font-weight: 600; border: 1.5px solid var(--line); }

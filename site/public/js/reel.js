@@ -234,7 +234,6 @@ const CUBE = (() => {
  *  order from left to right, and the size of one tile. A word is never broken; where a line
  *  leaves much of the box empty, as on a phone, its letters are drawn up to 1.4 times as tall. */
 export function spell(text, wide, high, n, face = "Red Hat Display") {
-  const lines = split(text, wide / high);
   const size = 200, gap = 0.79 * size;
   const canvas = document.createElement("canvas");
   let g = canvas.getContext("2d", { willReadFrequently: true });
@@ -242,6 +241,7 @@ export function spell(text, wide, high, n, face = "Red Hat Display") {
   g.font = font;
   const tight = -0.045 * size;
   const measure = (s) => [...s].reduce((x, c) => x + g.measureText(c).width + tight, -tight);
+  const lines = split(text, (line) => wide / measure(line), high / gap);
   const widest = Math.max(...lines.map(measure), 1);
   const empty = (high / wide) * (widest / (0.72 * size)); // lines of capitals that the box has room for
   const tall = lines.length > 1 ? 1 : Math.min(1.4, Math.max(1, empty / 2));
@@ -298,18 +298,17 @@ export function spell(text, wide, high, n, face = "Red Hat Display") {
   };
 }
 
-/** Several words on as few lines as fill the box best. */
-function split(text, shape) {
-  const words = text.split(" ").filter(Boolean);
-  if (words.length < 2 || (shape > 5 && text.length < 14)) return [words.join(" ")];
-  const lines = [""];
-  const most = Math.max(...words.map((w) => w.length), Math.ceil(Math.sqrt(text.length * shape * 0.8)));
-  for (const w of words) {
-    const last = lines[lines.length - 1];
-    if (last && last.length + 1 + w.length > most) lines.push(w);
-    else lines[lines.length - 1] = last ? `${last} ${w}` : w;
+/** The words on one line, or on more where each further line makes the letters a third larger.
+ *  ``fits(line)``: how large a line's letters can be; ``most``: how large on one line at best. */
+function split(text, fits, most) {
+  const words = text.split(" ").filter(Boolean), best = [];
+  for (let breaks = 0; breaks < 2 ** Math.max(0, words.length - 1); breaks++) {
+    const lines = [words[0] ?? ""];
+    words.slice(1).forEach((w, i) => (breaks & (1 << i) ? lines.push(w) : (lines[lines.length - 1] += ` ${w}`)));
+    const large = Math.min(most / lines.length, ...lines.map(fits));
+    if (!(best[lines.length]?.large >= large)) best[lines.length] = { lines, large };
   }
-  return lines;
+  return best.reduce((a, b) => (b.large > 1.33 * a.large ? b : a)).lines;
 }
 
 // --- the stage -------------------------------------------------------------------------------
@@ -569,7 +568,7 @@ export class Reel {
     }
     const [a, b, c, d] = seen(hi);
     const to = [(at.x / VIEW / aspect) * 2 - (a + b) / 2, (at.y / VIEW) * 2 - (c + d) / 2];
-    const k = ease(block), sway = mix(0.17, 0.07, k) * (1 - ease(this.set.pick));
+    const k = ease(block), sway = mix(0.11, 0.07, k) * (1 - ease(this.set.pick));
     const [left, down] = this.leant;
     return {
       view: orbit(yaw * k + left * sway, up * k + down * sway * 0.8, mix(FAR, hi, k), [0, 0, 0]),

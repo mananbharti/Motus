@@ -58,6 +58,10 @@ npx wrangler d1 export motus-waitlist --remote --output=waitlist.sql
 npx wrangler d1 execute motus-waitlist --remote --command "delete from people where email = 'someone@example.com'"
 ```
 
+## Browsers
+
+Looked at in Chromium, Firefox 162 and WebKitGTK 2.54 (Safari's engine on Linux), from 360 to 1920 pixels wide: the film, the game, the demo with our recording and the sign-up. Not yet tried on a real iPhone, iPad or Mac.
+
 ## Fonts
 
 Red Hat Display, Text and Mono, under the SIL Open Font License (`public/fonts/OFL.txt`).
