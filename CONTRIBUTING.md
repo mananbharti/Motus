@@ -50,7 +50,7 @@ for nothing: an agent's next question may be about anything.
 In Python a picker sees more: the picture, the sound, the transcript and the question. No model and
 no graphics card is needed to see which events it catches.
 
-1. Draw the recordings, once. This takes a few minutes and 0.6 GB:
+1. Draw the recordings, once. Plan for 20 minutes with four cores, and 0.6 GB:
 
    ```bash
    uv run python -m bench.screens
