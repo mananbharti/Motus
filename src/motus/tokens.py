@@ -112,10 +112,23 @@ class FlatCost:
         return self.each
 
 
-# As documented on 2026-12-22:
+@dataclass(frozen=True)
+class AreaCost:
+    """Models that charge by image area, after limiting the longest side."""
+
+    pixels_per_token: int
+    max_side: int
+
+    def tokens(self, width: int, height: int) -> int:
+        scale = min(1.0, self.max_side / max(width, height))
+        return math.ceil(width * height * scale * scale / self.pixels_per_token)
+
+
+# As documented on 2026-12-23:
 # https://platform.claude.com/docs/en/build-with-claude/vision
 # https://developers.openai.com/api/docs/guides/images-vision
 # https://ai.google.dev/gemini-api/docs/media-resolution
+# https://docs.mistral.ai/inference/conversations/vision
 VENDORS: dict[str, Cost] = {
     "claude": PatchCost(28, 2576, 4784),  # Claude 4.7 and later
     "claude-standard": PatchCost(28, 1568, 1568),  # earlier models
@@ -123,6 +136,7 @@ VENDORS: dict[str, Cost] = {
     "gpt-4o": TileCost(85, 170),  # and GPT-4.1
     "gemini": FlatCost(1120),  # Gemini 3 at its default media resolution
     "gemini-low": FlatCost(280),
+    "mistral": AreaCost(784, 1540),  # Mistral Large 3, Small 3.2, Medium 3 and Ministral 3
 }
 
 
