@@ -164,3 +164,5 @@ looked at a score.
 
 **Texts left out.** The terms of Video-MME forbid passing on any part of it. In the result files
 here a reply to a question of Video-MME or EgoSchema is therefore cut to the letter it was read as.
+For the same reason the history of this repository was written anew once, before it was first made
+public: authors, dates and messages stayed, and commit ids in the run records were translated.
