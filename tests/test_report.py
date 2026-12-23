@@ -200,6 +200,15 @@ def test_runs_with_speech_are_kept_apart(
     page = readme.read_text()
     assert page.startswith("# T\n") and page.endswith("<!-- results:end -->\nrest\n")
     assert "old" not in page and "| MOTUS | 66.7 |" in page and "Talks" not in page
+    assert "| Even sampling |" in page
+    short = tmp_path / "short.md"
+    short.write_text("<!-- results:start scout-320 -->\n<!-- results:end -->\n")
+    report.main([str(tmp_path), "--into", str(readme), "--into", str(short)])
+    assert readme.read_text() == page  # written again, nothing changes
+    assert "| MOTUS | 66.7 |" in short.read_text() and "Even" not in short.read_text()
+    short.write_text("<!-- results:start scuot -->\n<!-- results:end -->\n")
+    with pytest.raises(SystemExit, match="unknown methods: scuot"):
+        report.main([str(tmp_path), "--into", str(short)])
     readme.write_text("# nowhere\n")
     with pytest.raises(SystemExit, match="no place"):
         report.main([str(tmp_path), "--into", str(readme)])

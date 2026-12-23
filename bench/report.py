@@ -14,7 +14,7 @@ from __future__ import annotations
 import argparse
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -286,13 +286,14 @@ def caught(cell: dict[str, dict[str, Any]], seconds: float | None = None) -> flo
 
 
 def main_table(
-    t: Rows, budgets: Sequence[int] = (8, 16), speech: str = ""
+    t: Rows, budgets: Sequence[int] = (8, 16), speech: str = "", only: Collection[str] = NAMES
 ) -> tuple[list[str], list[list[str]]]:
-    """Every method's accuracy on every set; ``speech`` is the ending of those shown it."""
+    """Every method's accuracy on every set, or those of ``only`` some; ``speech`` is the ending of
+    those shown it."""
     tasks = [k for k in TASKS if any(key[0] == k for key in t)]
     head = ["Method", *(f"{TASKS[k]}, N = {n}" for k in tasks for n in budgets)]
     body = []
-    for method, name in ((f"{m}{speech}", name) for m, name in NAMES.items()):
+    for method, name in ((f"{m}{speech}", name) for m, name in NAMES.items() if m in only):
         cells = []
         for task in tasks:
             for n in budgets:
@@ -447,13 +448,20 @@ def markdown(head: Sequence[str], body: Iterable[Sequence[str]]) -> str:
     return "\n".join([rows[0], "|---|" + "---:|" * (len(head) - 1), *rows[1:]]) + "\n"
 
 
-def between(path: Path, text: str) -> None:
-    """Put ``text`` between the two ``results`` marks of a Markdown file."""
-    page = path.read_text()
-    start, end = "<!-- results:start -->\n", "<!-- results:end -->"
-    if page.count(start) != 1 or page.count(end) != 1:
+def between(path: Path, t: Rows) -> None:
+    """Put the accuracies between the two ``results`` marks of a Markdown file. The first mark may
+    name the methods to show: ``<!-- results:start scout-320 uniform-320 -->``."""
+    page = path.read_text(encoding="utf-8")
+    places = re.findall(r"<!-- results:start([^>]*)-->\n.*?<!-- results:end -->", page, re.S)
+    if len(places) != 1:
         raise SystemExit(f"{path} has no place for results")
-    path.write_text(page[: page.index(start) + len(start)] + text + page[page.index(end) :])
+    only = places[0].split()
+    if unknown := set(only) - set(NAMES):
+        raise SystemExit(f"{path} asks for unknown methods: {', '.join(sorted(unknown))}")
+    start = page.index("-->\n", page.index("<!-- results:start")) + len("-->\n")
+    rows = markdown(*main_table(t, only=only or NAMES))
+    page = f"{page[:start]}\n{rows}\n{page[page.index('<!-- results:end') :]}"
+    path.write_text(page, encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -462,7 +470,14 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--tex", type=Path, help="also write every number to this file, for LaTeX")
     p.add_argument("--plot", type=Path, help="and accuracy on screens against tokens to this one")
     p.add_argument("--prefix", default="", help="goes before the numbers' names, e.g. 8b/")
-    p.add_argument("--into", type=Path, help="also put the table of accuracies into this README")
+    p.add_argument(
+        "--into",
+        type=Path,
+        action="append",
+        default=[],
+        metavar="PAGE",
+        help="also put the table of accuracies into this Markdown file; may be given again",
+    )
     a = p.parse_args(argv)
     files = [r / "rows.jsonl" for r in a.runs if (r / "rows.jsonl").is_file()]
     if not files:
@@ -472,8 +487,7 @@ def main(argv: list[str] | None = None) -> None:
     for method in (OURS, EVEN):
         ask_again(t, "screens", method)
     print(answers(t))
-    accuracies = markdown(*main_table(t))
-    print("### Accuracy, %\n\n" + accuracies)
+    print("### Accuracy, %\n\n" + markdown(*main_table(t)))
     if heard:
         print("## With matching speech, from the same tokens\n\n" + answers(heard))
         for layout in LAYOUTS:
@@ -493,8 +507,8 @@ def main(argv: list[str] | None = None) -> None:
         a.tex.write_text(tex({a.prefix + k: v for k, v in sorted(found.items())}))
     if a.plot is not None:
         a.plot.write_text(plot(t, "screens"))
-    if a.into is not None:
-        between(a.into, "\n" + accuracies + "\n")
+    for page in a.into:
+        between(page, t)
 
 
 if __name__ == "__main__":
