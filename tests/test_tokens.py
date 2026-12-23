@@ -31,6 +31,13 @@ def test_gpt() -> None:
     assert VENDORS["gpt"].tokens(2048, 2048) == 3000
 
 
+def test_mistral() -> None:
+    mistral = VENDORS["mistral"]
+    assert mistral.tokens(1024, 1024) == 1338  # ceil(1024 * 1024 / 784)
+    assert mistral.tokens(1540, 1540) == 3025  # documented maximum
+    assert mistral.tokens(3080, 1540) == 1513  # downscaled to a 1540-pixel long side
+
+
 def test_pixels_that_cost_nothing_are_used() -> None:
     hd = (1280, 720)
     assert roomiest(VENDORS["claude"], *hd, 320) == 336  # 12 patches of 28 pixels
