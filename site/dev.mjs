@@ -64,6 +64,7 @@ async function asset(request) {
   const name = normalize(path.endsWith("/") ? path + "index.html" : path);
   let body, status = 200, type = TYPES[extname(name)] ?? "application/octet-stream";
   try {
+    if (/^[\\/]_/.test(name)) throw new Error("for Cloudflare, not for visitors");
     body = await readFile(join(PUBLIC, name));
   } catch {
     [body, status, type] = [await readFile(join(PUBLIC, "404.html")).catch(() => "Not found"), 404, TYPES[".html"]];
@@ -102,7 +103,6 @@ export async function serve(port, env) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const port = Number(process.argv[2] ?? 8787);
-  const LIMIT = { limit: async () => ({ success: true }) };
-  await serve(port, { DB: d1(process.env.WAITLIST_DB ?? join(HERE, "dev.db")), LIMIT });
+  await serve(port, { DB: d1(process.env.WAITLIST_DB ?? join(HERE, "dev.db")) });
   console.log(`http://localhost:${port}`);
 }

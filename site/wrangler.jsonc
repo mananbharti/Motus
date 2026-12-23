@@ -1,23 +1,13 @@
 {
-  // Cloudflare's free plan: the site's files, the few requests it makes, and the database.
-  "name": "motus",
-  "main": "worker.js",
+  // Cloudflare Pages on its free plan: the site's files, the few requests it makes, the database.
+  "name": "motus-mcp", // the address: motus-mcp.pages.dev
+  "pages_build_output_dir": "./public",
   "compatibility_date": "2026-12-23",
-  "workers_dev": true,
-  "assets": {
-    "directory": "./public/",
-    "binding": "ASSETS",
-    "not_found_handling": "404-page",
-    "run_worker_first": ["/api/*"]
-  },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "motus-waitlist",
       "database_id": "FILLED IN BY: npx wrangler d1 create motus-waitlist"
     }
-  ],
-  "ratelimits": [
-    { "name": "LIMIT", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }
   ]
 }

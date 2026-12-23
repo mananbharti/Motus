@@ -94,10 +94,20 @@ test("long answers are cut, not refused", async () => {
   assert.deepEqual([rows()[0].came.length, rows()[0].agreed.length], [40, 200]);
 });
 
-test("too many tries, and a database that is down", async () => {
-  const busy = list({ LIMIT: { limit: async ({ key }) => ({ success: key !== "192.0.2.1" }) } });
-  assert.equal((await busy.post("/api/join", GOOD, { "cf-connecting-ip": "192.0.2.1" })).status, 429);
-  assert.equal((await busy.post("/api/join", GOOD, { "cf-connecting-ip": "192.0.2.2" })).status, 200);
+test("ten tries a minute from one visitor, without holding up the others", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 30_000 });
+  const { post, rows } = list();
+  const from = async (ip) => (await post("/api/join", GOOD, { "cf-connecting-ip": ip })).status;
+  for (let i = 0; i < 10; i++) assert.equal(await from("192.0.2.1"), 200);
+  assert.deepEqual([await from("192.0.2.1"), await from("192.0.2.2")], [429, 200]);
+  t.mock.timers.tick(29_999);
+  assert.equal(await from("192.0.2.1"), 429);
+  t.mock.timers.tick(1); // the next minute
+  assert.equal(await from("192.0.2.1"), 200);
+  assert.doesNotMatch(JSON.stringify(rows()), /192\.0\.2/);
+});
+
+test("a database that is down", async () => {
   const down = list({ DB: { prepare() { throw new Error("no such table: people"); } } });
   const { error } = console;
   console.error = () => {};

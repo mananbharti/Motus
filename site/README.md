@@ -26,15 +26,25 @@ Then open http://localhost:8787. Sign-ups go to `site/dev.db`, an SQLite file th
 
 ## Going live
 
-It needs a free Cloudflare account. **These steps have not been run yet**, only their local stand-in has.
+The site runs on Cloudflare Pages, on its free plan. **These steps have not been run yet**, only their local stand-in has.
 
 ```bash
 cd site
 npx wrangler login
 npx wrangler d1 create motus-waitlist      # put the id it prints into wrangler.jsonc
 npx wrangler d1 execute motus-waitlist --remote --file=schema.sql
-npx wrangler deploy                        # prints the address
-python address.py https://THE-ADDRESS && npx wrangler deploy
+npx wrangler pages project create motus-mcp --production-branch=main
+python address.py https://motus-mcp.pages.dev
+npx wrangler pages deploy --branch=main
+```
+
+If somebody has taken the name by then, Cloudflare adds a few characters to it: give `address.py` the address that `project create` prints. The last command alone puts a changed page online. A domain of your own can be added later, in Cloudflare's dashboard under the project's custom domains.
+
+To try it the way Cloudflare runs it, without an account and with a database on this computer:
+
+```bash
+npx wrangler d1 execute motus-waitlist --local --file=schema.sql
+npx wrangler pages dev
 ```
 
 Then sign up once on the live page, and delete your address again: the button is in the answer to "What happens to my email address?".

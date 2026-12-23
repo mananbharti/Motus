@@ -1,6 +1,6 @@
 """Tells the page its own address, which link previews need in full.
 
-python site/address.py https://motus.example.workers.dev
+python site/address.py https://motus-mcp.pages.dev
 """
 
 from __future__ import annotations

@@ -16,6 +16,7 @@ const IDEA = 2000; // characters in an idea
 const IDEAS = 500; // a day, so that nobody can fill the free plan's database with them
 const USES = ["screens", "meetings", "lessons", "cameras", "film", "other"];
 const SOON = 1200; // ms: nobody reads and fills in the form faster than this
+const TRIES = 10; // requests a minute from one visitor
 const HEADERS = {
   "content-type": "application/json",
   "cache-control": "no-store",
@@ -88,6 +89,18 @@ async function idea(db, asked) {
 
 const DOES = { "/api/join": join, "/api/about": about, "/api/leave": leave, "/api/idea": idea };
 
+// How often each visitor asked in this minute: in memory only, and forgotten with the minute.
+// Cloudflare runs several copies of this file, each with its own count, so this slows a flood
+// down and does not stop it.
+const tries = { minute: 0, by: new Map() };
+
+function busy(who) {
+  const minute = Math.floor(Date.now() / 60_000);
+  if (minute !== tries.minute) Object.assign(tries, { minute, by: new Map() });
+  tries.by.set(who, (tries.by.get(who) ?? 0) + 1);
+  return tries.by.get(who) > TRIES;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -100,9 +113,8 @@ export default {
       return no(415, "Send JSON.");
     const from = request.headers.get("origin");
     if (from && from !== url.origin) return no(403, "Sign up on the site itself.");
-    const who = request.headers.get("cf-connecting-ip") ?? "here"; // used here, stored nowhere
-    if (env.LIMIT && !(await env.LIMIT.limit({ key: who })).success)
-      return no(429, "That's a lot of tries. Wait a minute, then try again.");
+    const who = request.headers.get("cf-connecting-ip"); // used here, stored nowhere
+    if (who && busy(who)) return no(429, "That's a lot of tries. Wait a minute, then try again.");
     let asked;
     try {
       const text = await request.text();
