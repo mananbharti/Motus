@@ -175,3 +175,8 @@ instead of 33, `motus-fast` 30 instead of 28, even spacing 9 both times. All res
 one set of files, whose checksums are in `bench/splits/recordings_v1.sha256`
 (`cd data && sha256sum -c ../bench/splits/recordings_v1.sha256`). New recordings will be drawn with
 row threading off, which gave the same file in 12 of 12 tries.
+
+**Where the result files are.** They had grown to 35 MB and were taken out of the source code. "The
+result files here", above, are those in [the history](https://github.com/mananbharti/Motus/tree/73ae3f9/bench/results);
+those of the test will be attached to release 0.1.0. "The master doc" is the design document that MOTUS
+started from, which is not public; its allocator is `motus frames --picker segments`.

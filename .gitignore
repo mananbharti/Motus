@@ -1,14 +1,3 @@
-# Private planning docs (not for the public repo)
-MOTUS-master-doc.md
-PLAN.md
-
-# Benchmark data, model weights, caches and run outputs
-*.log
-/data/
-/models/
-/runs/
-*.gguf
-
 # Python
 __pycache__/
 *.py[cod]
@@ -22,14 +11,15 @@ build/
 dist/
 *.egg-info/
 
-# Editors and OS
+# What the benchmark downloads and writes
+/data/
+/models/
+/bench/cache/
+/bench/results/
+*.gguf
+*.log
+
+# Editors and systems
 .vscode/
 .idea/
 .DS_Store
-
-# Benchmark caches (frames, per-video analyses)
-/bench/cache/
-
-# Cloudflare's working files
-/site/.wrangler/
-/site/node_modules/
