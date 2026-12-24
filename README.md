@@ -128,7 +128,8 @@ methods spend the same tokens: N is a budget that buys 14 small frames at N = 8 
   pages that scroll that tool does better.
 
 [The benchmark](https://github.com/mananbharti/Motus/tree/main/bench) has every method, how to
-reproduce it, and where MOTUS loses.
+reproduce it, and where MOTUS loses. [Compared with others](https://motus-mcp.pages.dev/docs/compare)
+says which video tool fits when.
 
 <a id="not-tested-yet"></a>
 **Not tested yet:** accuracy with hosted models such as Claude, GPT and Gemini, whose token prices
