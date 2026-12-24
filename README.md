@@ -57,7 +57,8 @@ Anywhere else, in the agent's MCP configuration:
 
 `npx -y motus-mcp` starts the same server, for those who are used to npm. It needs uv, too.
 [Add MOTUS to your agent](https://motus-mcp.pages.dev/docs/agents) has the settings for Claude Desktop,
-Codex, Cursor, VS Code, Gemini CLI and Zed.
+Codex, Cursor, VS Code, Gemini CLI and Zed. uvx keeps the version it fetched first;
+`uvx motus-mcp@latest --version` gets the newest.
 
 Then ask about a video: *"Watch ~/Videos/checkout.mp4. Why did the payment fail?"* There is a page on
 [debugging from a screen recording](https://motus-mcp.pages.dev/docs/screen-recordings).

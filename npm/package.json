@@ -1,6 +1,6 @@
 {
   "name": "motus-mcp",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "mcpName": "io.github.mananbharti/motus-mcp",
   "description": "Video MCP server for AI agents such as Claude Code, Codex and Cursor: finds the frames that matter in a video, on the CPU, for few tokens. Written in Python, started through uv.",
   "license": "MIT",

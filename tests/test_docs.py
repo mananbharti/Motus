@@ -24,7 +24,9 @@ PAGES = [
     "docs/how-it-works.md",
     "npm/README.md",
 ]
-LINK = re.compile(r"\]\(([^)\s]+)\)|\]\(<([^>]+)>\)|(?:href|src)=\"([^\"]+)\"")
+LINK = re.compile(
+    r"\]\(([^)\s]+)\)|\]\(<([^>]+)>\)|(?:href|src)=\"([^\"]+)\"|^\[[^\]]+\]: (\S+)$", re.M
+)
 
 
 def text(page: Path) -> str:
@@ -66,8 +68,9 @@ def test_links_lead_somewhere(name: str) -> None:
 
 
 def test_the_readme_works_on_pypi_too() -> None:
-    """PyPI shows it without the repository around it, so every link has to be a full address."""
-    for name in ("README.md", "npm/README.md"):
+    """PyPI shows it without the repository around it, so every link has to be a full address. So
+    does the page of a release, which has the version's part of the changelog."""
+    for name in ("README.md", "npm/README.md", "CHANGELOG.md"):
         for found in LINK.findall(text(ROOT / name)):
             link = "".join(found)
             assert link.startswith(("https://", "#")), f"{name}: {link}"

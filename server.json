@@ -3,14 +3,14 @@
   "name": "io.github.mananbharti/motus-mcp",
   "title": "MOTUS: video for AI agents",
   "description": "Video input for AI agents: finds the frames that matter in a video, on your CPU, for few tokens.",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "websiteUrl": "https://motus-mcp.pages.dev",
   "repository": { "url": "https://github.com/mananbharti/Motus", "source": "github" },
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "motus-mcp",
-      "version": "0.1.0a1",
+      "version": "0.1.0a2",
       "runtimeHint": "uvx",
       "transport": { "type": "stdio" },
       "environmentVariables": [

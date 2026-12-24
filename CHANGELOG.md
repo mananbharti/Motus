@@ -2,17 +2,19 @@
 
 What changed for those who use MOTUS. Before 1.0, anything may still change.
 
-## Unreleased
+## 0.1.0a2 (2026-12-24)
 
+- Safer with videos, subtitles and addresses from people you don't know: only formats that hold their
+  own pictures are opened, only common decoders are used, and size, length and memory have
+  [limits][limits]. **Updating is recommended**: `uvx motus-mcp@latest --version`, or
+  `npx -y motus-mcp@latest --version`. [SECURITY.md][security] says what MOTUS can reach.
+- Damaged files end in an error that says why, or in what can still be read. Recorded broadcasts work
+  when their sound changes between mono and stereo on the way.
+- Needs PyAV 19.1 (18.1.1 on Python 3.11) and Pillow 13: older versions have known holes.
 - The held-out test is done, with two models. On brief events in screen recordings, MOTUS is ahead of
   even sampling and of videoctx's way of choosing frames. Its lead over claude-real-video's is smaller
   and clear in one case of four. On films and everyday clips it makes no difference.
-  [The benchmark](bench/README.md) has all results, and where MOTUS loses.
-- Safer with videos, subtitles and addresses from people you don't know: only formats that hold their
-  own pictures are opened, only common decoders are used, and size, length and memory have
-  [limits](docs/how-it-works.md#limits). Updating is recommended. [SECURITY.md](SECURITY.md) says what
-  MOTUS can reach.
-- Needs PyAV 19.1 (18.1.1 on Python 3.11) and Pillow 13: older versions have known holes.
+  [The benchmark][bench] has all results, [how long it takes][time], and where MOTUS loses.
 - Fewer tokens for text, too: answers come without line breaks and indents, which had made a transcript
   half as long again.
 - Long transcripts come in parts: `get_transcript` gives `next_t0` when there is more.
@@ -25,8 +27,14 @@ What changed for those who use MOTUS. Before 1.0, anything may still change.
 - The cache is readable for its user only, and `delete_index` also deletes what MOTUS downloaded.
 - `npx -y motus-mcp` starts MOTUS as well: a small launcher is on
   [npm](https://www.npmjs.com/package/motus-mcp).
-- New documentation: [how MOTUS chooses](docs/how-it-works.md), and a page for the
-  [benchmark](bench/README.md).
+- New documentation [on the website](https://motus-mcp.pages.dev/docs), and a page about
+  [how MOTUS chooses][how].
+
+[limits]: https://github.com/mananbharti/Motus/blob/main/docs/how-it-works.md#limits
+[security]: https://github.com/mananbharti/Motus/blob/main/SECURITY.md
+[bench]: https://github.com/mananbharti/Motus/blob/main/bench/README.md
+[time]: https://github.com/mananbharti/Motus/blob/main/bench/README.md#how-long-it-takes
+[how]: https://github.com/mananbharti/Motus/blob/main/docs/how-it-works.md
 
 ## 0.1.0a1 (2026-12-23)
 

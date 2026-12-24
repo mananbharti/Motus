@@ -6,6 +6,6 @@ frames a model should see before any model sees the video.
 
 from motus.branding import PROJECT_NAME, TAGLINE
 
-__version__ = "0.1.0a1"
+__version__ = "0.1.0a2"
 
 __all__ = ["PROJECT_NAME", "TAGLINE", "__version__"]
