@@ -266,3 +266,10 @@ many were filmed again is reported. Afterwards no recording is replaced.
 With the middle of the event among the frames, the two models together were right on 65 of the 72
 questions at 320 px (90.3%), 68 at 448 px and 71 at 640 px. So N = 8 buys 14 frames and N = 16 buys
 28, as in the first test.
+
+**Repaired before the test.** On one of the twelve development recordings the rebuilt
+`claude-real-video` stopped with an error: of two pictures chosen at almost the same moment `ffmpeg`
+writes only one, and then the times no longer fitted the pictures. They now come from `ffmpeg`'s own
+list. The tool itself would show such frames without times. Another thing is as in the tool and
+stays: it wants a picture a second, counted by the rate the file states. GNOME's VP8 files state 30
+frames a second and have 7 to 11, so from those it gets one picture in 3 to 5 seconds.
