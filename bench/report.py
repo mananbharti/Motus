@@ -526,19 +526,21 @@ def markdown(head: Sequence[str], body: Iterable[Sequence[str]]) -> str:
     return "\n".join([rows[0], "|---|" + "---:|" * (len(head) - 1), *rows[1:]]) + "\n"
 
 
-def between(path: Path, t: Rows) -> None:
+def between(path: Path, t: Rows, prefix: str = "") -> None:
     """Put the accuracies between the two ``results`` marks of a Markdown file. The first mark may
-    name the methods to show: ``<!-- results:start scout-320 uniform-320 -->``."""
+    name the methods to show: ``<!-- results:start scout-320 uniform-320 -->``. The marks for a
+    second model have its prefix: ``<!-- 8b/results:start -->``."""
     page = path.read_text(encoding="utf-8")
-    places = re.findall(r"<!-- results:start([^>]*)-->\n.*?<!-- results:end -->", page, re.S)
+    first, last = f"<!-- {prefix}results:start", f"<!-- {prefix}results:end -->"
+    places = re.findall(rf"{re.escape(first)}([^>]*)-->\n.*?{re.escape(last)}", page, re.S)
     if len(places) != 1:
-        raise SystemExit(f"{path} has no place for results")
+        raise SystemExit(f"{path} has no place for {prefix}results")
     only = places[0].split()
     if unknown := set(only) - set(NAMES):
         raise SystemExit(f"{path} asks for unknown methods: {', '.join(sorted(unknown))}")
-    start = page.index("-->\n", page.index("<!-- results:start")) + len("-->\n")
+    start = page.index("-->\n", page.index(first)) + len("-->\n")
     rows = markdown(*main_table(t, only=only or NAMES))
-    page = f"{page[:start]}\n{rows}\n{page[page.index('<!-- results:end') :]}"
+    page = f"{page[:start]}\n{rows}\n{page[page.index(last) :]}"
     path.write_text(page, encoding="utf-8")
 
 
@@ -547,7 +549,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("runs", type=Path, nargs="+", help="run folders, all of one model")
     p.add_argument("--tex", type=Path, help="also write every number to this file, for LaTeX")
     p.add_argument("--plot", type=Path, help="and accuracy on screens against tokens to this one")
-    p.add_argument("--prefix", default="", help="goes before the numbers' names, e.g. 8b/")
+    p.add_argument("--prefix", default="", help="goes before the names and marks, e.g. 8b/")
     p.add_argument(
         "--into",
         type=Path,
@@ -586,7 +588,7 @@ def main(argv: list[str] | None = None) -> None:
     if a.plot is not None:
         a.plot.write_text(plot(t, "screens"))
     for page in a.into:
-        between(page, t)
+        between(page, t, a.prefix)
 
 
 if __name__ == "__main__":

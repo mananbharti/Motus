@@ -266,7 +266,8 @@ def test_runs_with_speech_are_kept_apart(
         ]
     (tmp_path / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows() + said))
     readme = tmp_path / "README.md"
-    readme.write_text("# T\n<!-- results:start -->\nold\n<!-- results:end -->\nrest\n")
+    first = "# T\n<!-- results:start -->\nfirst\n<!-- results:end -->\n"
+    readme.write_text(f"{first}<!-- 8b/results:start -->\nold\n<!-- 8b/results:end -->\nrest\n")
     tex = tmp_path / "numbers.tex"
     report.main([str(tmp_path), "--tex", str(tex), "--prefix", "8b/", "--into", str(readme)])
     out = capsys.readouterr().out
@@ -281,13 +282,15 @@ def test_runs_with_speech_are_kept_apart(
     assert r"n@8b/heard/six/uniform-320/8/theirs\endcsname{33.3}" in written
     assert r"n@8b/acc/screens/scout-320/8\endcsname{66.7}" in written
     page = readme.read_text()
-    assert page.startswith("# T\n") and page.endswith("<!-- results:end -->\nrest\n")
+    assert page.startswith(first) and page.endswith("<!-- 8b/results:end -->\nrest\n")
     assert "old" not in page and "| MOTUS | 66.7 |" in page and "Talks" not in page
     assert "| Even sampling |" in page
     short = tmp_path / "short.md"
     short.write_text("<!-- results:start scout-320 -->\n<!-- results:end -->\n")
-    report.main([str(tmp_path), "--into", str(readme), "--into", str(short)])
+    report.main([str(tmp_path), "--prefix", "8b/", "--into", str(readme)])
     assert readme.read_text() == page  # written again, nothing changes
+    report.main([str(tmp_path), "--into", str(readme), "--into", str(short)])
+    assert readme.read_text().count("| MOTUS | 66.7 |") == 2  # now the other model's place, too
     assert "| MOTUS | 66.7 |" in short.read_text() and "Even" not in short.read_text()
     short.write_text("<!-- results:start scuot -->\n<!-- results:end -->\n")
     with pytest.raises(SystemExit, match="unknown methods: scuot"):

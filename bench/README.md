@@ -53,16 +53,41 @@ comparisons.
    N = 8 and 16: MOTUS 81.2 and 78.1, even sampling 30.2 and 54.2, videoctx 25.0 and 37.5,
    claude-real-video 32.3 and 55.2. More accurate: **yes**, six of six.
 
-Where it loses, and why:
+### With a larger model
+
+The first three questions again, answered by Qwen3-VL-8B. It was shown the very same frames.
+
+<!-- 8b/results:start -->
+
+| Method | Screens (synthetic), N = 8 | Screens (synthetic), N = 16 | Video-MME, N = 8 | Video-MME, N = 16 | EgoSchema, N = 8 | EgoSchema, N = 16 |
+|---|---:|---:|---:|---:|---:|---:|
+| MOTUS | 62.5 | 75.3 | 60.2 | 63.3 | 68.8 | 71.5 |
+| Even sampling | 44.4 | 59.7 | 59.4 | 62.4 | 70.8 | 71.0 |
+| videoctx | 45.5 | 61.1 | -- | -- | -- | -- |
+| claude-real-video | 58.0 | 72.2 | -- | -- | -- | -- |
+| No frames, the question alone | 24.3 | -- | 42.1 | -- | 34.0 | -- |
+
+<!-- 8b/results:end -->
+
+1. **Brief events.** MOTUS against even sampling: +18.1 [+11.5, +25.0] at N = 8 and +15.6
+   [+10.1, +21.5] at N = 16, **yes**, twice.
+2. **Published tools.** Against videoctx: +17.0 [+9.7, +24.0] and +14.2 [+8.0, +20.5], **yes**, twice.
+   Against claude-real-video: +4.5 [−1.7, +11.1] and +3.1 [−2.8, +8.7], both **not shown**
+   (p = 0.46). So the small model's yes at N = 16 did not repeat.
+3. **No price elsewhere.** MOTUS minus even sampling is +0.3 [−1.3, +1.9]. At most 3 points worse:
+   **yes**. No gain here either.
+
+### Where it loses, and why
 
 - On recordings of a page being scrolled, claude-real-video is ahead: 58.3 to 45.8 at N = 8 and
-  75.0 to 70.8 at N = 16, on 48 questions
+  75.0 to 70.8 at N = 16, on 48 questions, and 54.2 to 50.0 and 72.9 to 66.7 with the larger model
   ([issue 5](https://github.com/mananbharti/Motus/issues/5)).
 - It misses events. At N = 16, 200 of the 288 are on one of its frames. It had looked at 48 more
   and passed them over, and never looked at the other 40. `python -m bench.missed` counts them by
   kind of recording.
-- With an event on one of the frames, the model is right about nine times out of ten, whoever
-  picked it. Terminals are the exception: at 320 px it reads the right line about half the time.
+- With an event on one of the frames, the 2B model is right 86 to 92% of the time at N = 8 and 16,
+  whoever picked it, and the 8B model 91 to 96%. Terminals are the exception: there it is 41 to 62%
+  and 50 to 75%, because the print is small at 320 px.
 - MOTUS sends smeared frames more often ([issue 6](https://github.com/mananbharti/Motus/issues/6)).
 
 ## The questions
@@ -91,8 +116,9 @@ frames differs. Budgets are matched in tokens, captions included.
 - `claude-real-video`: the frames that tool keeps, capped by its own rule. The duplicate filter kept
   the same 4,256 of 5,299 candidates as the tool's own code on 18 videos.
 
-The last two are rebuilt from their source at a pinned commit ([`external.py`](external.py)). Only
-their choice of frames is compared, not their prompts or their agents.
+The last two are rebuilt from the source of videoctx 0.1.5 and claude-real-video 2.1.0, at a pinned
+commit ([`external.py`](external.py)). Only their choice of frames is compared, not their prompts or
+their agents.
 
 ## Run it yourself
 
@@ -112,6 +138,9 @@ uv run python -m bench.run --task screens --split test --backend qwen3vl-2b --un
     --methods uniform-320,scout-320,videoctx-320,claude-real-video-320
 uv run python -m bench.report bench/results/test-2b-*  # the protocol's questions, answered
 ```
+
+The larger model takes `--backend qwen3vl-8b --ctx 8192` and names of its own, such as
+`test-8b-screens`.
 
 Which events a picker catches can be seen without any model or graphics card:
 [CONTRIBUTING.md](../CONTRIBUTING.md#a-better-frame-picker) shows how.

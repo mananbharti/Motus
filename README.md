@@ -124,8 +124,10 @@ methods spend the same tokens: N is a budget that buys 14 small frames at N = 8 
 - **Speech that explains a picture:** clearly ahead. In made-up talks, the model is right on 81.2%
   with MOTUS and on 30.2% with even sampling and the same speech.
 - **Films and everyday clips:** no measurable difference, whoever picks the frames.
-- **The closest rival:** at N = 8, the lead over claude-real-video on screens may be chance, and on
-  pages that scroll that tool does better.
+- **A larger model** (Qwen3-VL-8B), shown the same frames, gets more right on screens: 62.5% and
+  75.3% with MOTUS, 44.4% and 59.7% with even sampling.
+- **The closest rival** is claude-real-video. MOTUS's lead over it on screens is clear only at N = 16
+  with the small model, and on pages that scroll that tool does better.
 
 [The benchmark](https://github.com/mananbharti/Motus/tree/main/bench) has every method, how to
 reproduce it, and where MOTUS loses. [Compared with others](https://motus-mcp.pages.dev/docs/compare)

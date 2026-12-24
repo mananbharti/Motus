@@ -4,9 +4,10 @@ What changed for those who use MOTUS. Before 1.0, anything may still change.
 
 ## Unreleased
 
-- The held-out test is done. On brief events in screen recordings, MOTUS is ahead of even sampling and,
-  with 28 frames, of the frame pickers of both published tools. On films and everyday clips it makes no
-  difference. [The benchmark](bench/README.md) has all results, and where MOTUS loses.
+- The held-out test is done, with two models. On brief events in screen recordings, MOTUS is ahead of
+  even sampling and of videoctx's way of choosing frames. Its lead over claude-real-video's is smaller
+  and clear in one case of four. On films and everyday clips it makes no difference.
+  [The benchmark](bench/README.md) has all results, and where MOTUS loses.
 - Safer with videos, subtitles and addresses from people you don't know: only formats that hold their
   own pictures are opened, and size, length and memory have [limits](docs/how-it-works.md#limits).
   Updating is recommended. [SECURITY.md](SECURITY.md) says what MOTUS can reach.
