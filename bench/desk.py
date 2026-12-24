@@ -37,11 +37,30 @@ import gi  # type: ignore[import-not-found, import-untyped, unused-ignore]
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # type: ignore[import-not-found, unused-ignore]  # noqa: E402
 
+assert sys.platform == "linux"  # only there is GNOME's desktop
 W, H = 1280, 720
 CAST, CONTROL = "org.gnome.Mutter.ScreenCast", "org.gnome.Mutter.RemoteDesktop"
-KEYS = {"Control": 0xFFE3, "Alt": 0xFFE9, "Shift": 0xFFE1, "Left": 0xFF51, "Home": 0xFF50}
-KEYS |= {"Return": 0xFF0D, "Escape": 0xFF1B}
+KEYS = {"Control": 0xFFE3, "Alt": 0xFFE9, "Left": 0xFF51, "Escape": 0xFF1B}
 LEFT = 0x110  # the left button, as the kernel numbers it
+
+# how much a page has fetched so far; nothing while it is the empty one from before, still
+# loading, or waiting for a picture that is in view
+FETCHED = """(() => {
+  const waits = i => !i.complete && (r => r.width && r.bottom > 0 && r.right > 0 &&
+    r.top < innerHeight && r.left < innerWidth)(i.getBoundingClientRect());
+  if (location.href === "about:blank" || document.readyState !== "complete") return null;
+  if ([...document.images].some(waits)) return null;
+  return performance.getEntriesByType("resource").length;
+})()"""
+# done when the page has been drawn twice, or after a while when nobody draws it
+PAINTED = """Promise.race([new Promise(done => setTimeout(done, 900)),
+  new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))])"""
+# no to cookies that a site can do without, its greeting and its appeal for donations put away
+TIDY = """{
+  const no = /^(reject optional cookies|reject all|decline)$/i;
+  [...document.querySelectorAll("button")].find(b => no.test(b.innerText.trim()))?.click();
+  for (const b of document.querySelectorAll("#sidebar .btn-close")) if (b.offsetParent) b.click();
+}"""
 
 
 def path_of(name: str) -> str:
@@ -58,8 +77,10 @@ class Desktop:
             time.sleep(0.6)
         size = f"{W}x{H}@60"
         self.start(
-            ["gnome-shell", "--headless", "--unsafe-mode", "--no-x11"]
-            + ["--wayland-display=desk-0", "--virtual-monitor", size]
+            [
+                *("gnome-shell", "--headless", "--unsafe-mode", "--no-x11"),
+                *("--wayland-display=desk-0", "--virtual-monitor", size),
+            ]
         )
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
         os.environ["WAYLAND_DISPLAY"] = "desk-0"
@@ -67,8 +88,9 @@ class Desktop:
         self.ask("Main.overview.hide()")
 
     def start(self, command: list[str], **more: Any) -> subprocess.Popen[bytes]:
-        quiet = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL}
-        child = subprocess.Popen(command, **(quiet | {"stderr": subprocess.DEVNULL} | more))
+        none = subprocess.DEVNULL
+        child: subprocess.Popen[bytes]
+        child = subprocess.Popen(command, stdin=none, stdout=none, stderr=none, **more)
         self.running.append(child)
         return child
 
@@ -218,10 +240,12 @@ class Browser:
             os.dup2(high[1], 4)
 
         desk.start(
-            ["chromium-browser", "--ozone-platform=wayland", "--remote-debugging-pipe"]
-            + ["--no-first-run", "--no-default-browser-check", "--password-store=basic"]
-            + ["--disable-sync", "--lang=en-US", "--start-maximized"]
-            + [f"--user-data-dir={home / 'browser'}", "about:blank"],
+            [
+                *("chromium-browser", "--ozone-platform=wayland", "--remote-debugging-pipe"),
+                *("--no-first-run", "--no-default-browser-check", "--password-store=basic"),
+                *("--disable-sync", "--lang=en-US", "--start-maximized"),
+                *(f"--user-data-dir={home / 'browser'}", "about:blank"),
+            ],
             preexec_fn=wires,
             close_fds=False,
         )
@@ -273,15 +297,21 @@ class Browser:
             raise RuntimeError(str(said["exceptionDetails"].get("text")))
         return said["result"].get("value")
 
-    def ready(self, session: str | None = None, seconds: float = 12) -> None:
-        """Wait until the page is loaded, or go on without."""
-        end = time.monotonic() + seconds
-        time.sleep(0.1)
-        while time.monotonic() < end:
+    def ready(self, session: str | None = None, seconds: float = 8) -> None:
+        """Wait until the page is there and has fetched nothing more for a moment, or go on."""
+        since = time.monotonic()
+        end, before, fetched = since + seconds, None, None
+        while (now := time.monotonic()) < end:
+            fetched = None
             with suppress(RuntimeError, queue.Empty):
-                if self.js("document.readyState", session) == "complete":
-                    return
-            time.sleep(0.05)
+                fetched = self.js(FETCHED, session)
+            if fetched is None or fetched != before:
+                before, since = fetched, now
+            elif now - since > 0.25:
+                break
+            time.sleep(0.04)
+        with suppress(RuntimeError, queue.Empty):
+            self.js(PAINTED, session)
 
     def go(self, address: str) -> None:
         self.send("Page.navigate", self.session, url=address)
@@ -349,8 +379,7 @@ class Person:
         time.sleep(self.rng.uniform(low, high))
 
     def next_page(self) -> None:
-        page = next(self.pages)
-        self.browser.go(page)
+        self.browser.go(next(self.pages))
         self.left = time.monotonic() + self.rng.uniform(*self.plan["stay"])
 
     # the things people do
@@ -367,9 +396,8 @@ class Person:
             self.hand.wheel(-self.rng.randint(1, 4))
         elif what < 0.9:
             self.wander()
-        end = "scrollY + innerHeight > document.documentElement.scrollHeight - 30"
-        if self.browser.js(end):
-            self.hand.keys("Home")
+        if self.browser.js("scrollY + innerHeight > document.documentElement.scrollHeight - 30"):
+            self.left = 0  # read to the end
         self.pause(0.6, 5)
 
     def shop(self) -> None:
@@ -406,6 +434,8 @@ class Person:
         """Boxes, arrows and words on a drawing board."""
         tool = self.rng.choice(["r", "o", "a", "l", "p", "t", "r", "a"])
         self.point(self.rng.uniform(300, W - 320), self.rng.uniform(110, H - 330))
+        if not self.browser.js("document.hasFocus()"):
+            self.hand.click()
         self.hand.keys(tool)
         self.pause(0.1, 0.4)
         if tool == "t":
@@ -420,6 +450,11 @@ class Person:
             self.hand.keys("Escape")
         self.pause(0.8, 5)
 
+    def tidy(self, session: str | None = None) -> None:
+        for _ in range(2):  # putting one thing away can bring up another
+            self.browser.js(TIDY, session)
+            time.sleep(0.4)
+
     # the events
 
     def look_up(self, event: dict[str, Any]) -> dict[str, Any]:
@@ -427,6 +462,8 @@ class Person:
         began = time.monotonic()
         tab, session = self.browser.open(event["address"], event.get("offline", False))
         self.browser.ready(session)
+        if event.get("tidy"):
+            self.tidy(session)
         title = self.browser.js("document.title", session)
         said = self.browser.js("(document.body?.innerText ?? '').slice(0, 300)", session)
         shown = time.monotonic()
@@ -477,11 +514,12 @@ class Person:
         plan = self.plan
         for event in plan["events"]:  # once before the film, so that nothing waits for the network
             try:
-                self.happen(event | {"seconds": 1.2})
+                self.happen(event | {"seconds": 1.2, "tidy": True})
             except (TimeoutError, RuntimeError, queue.Empty) as e:
                 self.log["trouble"].append(f"before: {event['label']}: {e!r}")
         self.next_page()
-        self.pause(1.5, 2.5)
+        self.tidy()
+        self.pause(1, 2)
         step = getattr(self, plan["does"])
         file, began = self.desk.film(self.folder / "film")
         events = list(plan["events"])

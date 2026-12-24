@@ -221,3 +221,43 @@ test had used 9.0.3. So the method was run once more on the test recordings of s
 231 of 288 questions the frames were the same, and so were all answers; in all, it was right on 52.1%
 and 61.1% instead of 52.4% and 63.2%. The results of the test stay those of 9.0.3, the better of the
 two for that method.
+
+## Added on 24 December 2026, in the evening: real websites
+
+Written before the test recordings described here existed. The questions above stand as they were,
+and their results are known by now: MOTUS's lead comes from recordings that `bench.screens` had
+drawn. This asks whether it is there on real pages too. How MOTUS chooses frames without a
+transcript has not changed since the freeze, and will not change for this.
+
+**The recordings** (`bench/sites.py`, `bench/desk.py`). A GNOME desktop of its own, Chromium on it,
+real websites, filmed by the desktop's own recorder. **The person is a script**: it moves the
+pointer, scrolls, clicks, drags and draws at a person's speed. It reads an encyclopedia, looks
+through photos, a bookshop or documentation, moves a map, or sketches on a drawing board. Three
+times per recording something else is in front for 1, 2, 4, 8 or 16 seconds: an article, a photo,
+an island on a map, a chart, a book, a page of documentation, an error of the browser, one of its
+own pages, or another program's window. A question asks which it was; the four options are of the
+same sort. The test split has 72 recordings of 2, 4 and 8 minutes, 336 minutes in all, with 216
+questions; the development split has 12 others with 36. Half of them are H.264 and half VP8, which
+is what GNOME writes with and without its H.264 encoder. In both a picture is only written when
+something has changed, and those in VP8 have a single keyframe.
+
+**What the development recordings decide.** Only the frame size, one for all methods: the smallest
+of 320, 448 and 640 px at which the two models together are right on at least 85% of the questions
+when the middle of the event is among the frames (`oracle`, N = 8). If none gets there, the best of
+the three. N is 8 and 16, as before; with 640 px it would be 16 and 32, because 8 buys four frames.
+
+7. **Real websites.** On the test split of sites, is MOTUS more accurate than even sampling,
+   `videoctx` and `claude-real-video`, at each N? For Qwen3-VL-2B and for Qwen3-VL-8B, the six
+   tests of each model corrected together. Tokens, differences, intervals and tests as above.
+
+Secondary, and labelled so: MOTUS from packets only and `mpdecimate` at the same size, and which
+events had a frame in them, by length, by what the person was doing and by format.
+
+**What to expect.** These pages are scrolled much of the time. On the drawn recordings of scrolled
+pages `claude-real-video` was ahead of MOTUS, 58.3% to 45.8% at N = 8 and 75.0% to 70.8% at N = 16.
+It may be here as well.
+
+**What is filmed again.** Only what failed for technical reasons: no readable file, an event that
+didn't open or showed an error page instead, or one that can't be found in the picture. The program
+decides that, and I look at a picture of every event, before any method has seen a recording. How
+many were filmed again is reported. Afterwards no recording is replaced.

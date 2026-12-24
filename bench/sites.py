@@ -9,10 +9,10 @@ minutes. Three times something else is on the screen for 1 to 16 seconds: anothe
 error of the browser, another program's window. A question asks what it was; the wrong options are
 other things of the same sort, which that recording never opens.
 
-What happens is a script (``bench.desk``), and that is how results on it are reported: the pages, the
-pointer, the scrolling and the recorder are real, the person is not. The sites change, so the same
-recordings can't be made twice. They show other people's pages and are not passed on; the questions
-are fixed here before any method runs, and the dev and the test split share no seed.
+What happens is a script (``bench.desk``), and that is how results on it are reported: the pages,
+the pointer, the scrolling and the recorder are real, the person is not. The sites change, so the
+same recordings can't be made twice. They show other people's pages and are not passed on; the
+questions are fixed here before any method runs, and the dev and the test split share no seed.
 """
 
 from __future__ import annotations
@@ -26,11 +26,11 @@ import shutil
 import subprocess
 import tempfile
 from collections import Counter
-from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 import av
 import numpy as np
@@ -63,6 +63,14 @@ def _pages(base: str, end: str = "", **names: str) -> dict[str, dict[str, Any]]:
     return {k.replace("_", " "): {"address": f"{base}{v}{end}"} for k, v in names.items()}
 
 
+def _articles(names: str) -> dict[str, dict[str, Any]]:
+    return {n: {"address": WIKI + n.replace(" ", "_")} for n in names.split(", ")}
+
+
+def _under(base: str, names: str, end: str = "") -> tuple[str, ...]:
+    return tuple(base + n + end for n in names.split())
+
+
 def _photo(place: str, file: str) -> dict[str, Any]:
     return {"address": f"{THUMBS}{place}/{file}/1280px-{file}"}
 
@@ -70,35 +78,24 @@ def _photo(place: str, file: str) -> dict[str, Any]:
 POOLS = {
     "animal": Pool(
         "At one point, an encyclopedia article about an animal was open. Which animal?",
-        {
-            n: {"address": WIKI + n}
-            for n in ("Elephant", "Giraffe", "Penguin", "Kangaroo")
-            + ("Octopus", "Flamingo", "Hedgehog", "Crocodile")
-        },
+        _articles("Elephant, Giraffe, Penguin, Kangaroo, Octopus, Flamingo, Hedgehog, Crocodile"),
     ),
     "instrument": Pool(
         "At one point, an encyclopedia article about a musical instrument was open. Which one?",
-        {
-            n: {"address": WIKI + n.replace(" ", "_")}
-            for n in ("Violin", "Trumpet", "Drum kit", "Piano")
-            + ("Harp", "Accordion", "Saxophone", "Bagpipes")
-        },
+        _articles("Violin, Trumpet, Drum kit, Piano, Harp, Accordion, Saxophone, Bagpipes"),
     ),
     "fruit": Pool(
         "At one point, an encyclopedia article about a fruit was open. Which fruit?",
-        {
-            n: {"address": WIKI + n}
-            for n in ("Banana", "Strawberry", "Pineapple", "Watermelon")
-            + ("Coconut", "Grape", "Kiwifruit", "Pomegranate")
-        },
+        _articles(
+            "Banana, Strawberry, Pineapple, Watermelon, Coconut, Grape, Kiwifruit, Pomegranate"
+        ),
     ),
     "sight": Pool(
         "At one point, an encyclopedia article about a famous sight was open. Which one?",
-        {
-            n: {"address": WIKI + n.replace(" ", "_")}
-            for n in ("Eiffel Tower", "Taj Mahal", "Colosseum", "Golden Gate Bridge")
-            + ("Machu Picchu", "Sydney Opera House", "Stonehenge", "Great Wall of China")
-        },
+        _articles(
+            "Eiffel Tower, Taj Mahal, Colosseum, Golden Gate Bridge, "
+            "Machu Picchu, Sydney Opera House, Stonehenge, Great Wall of China"
+        ),
     ),
     "photo": Pool(
         "At one point, a single photo was open. What did it show?",
@@ -138,7 +135,7 @@ POOLS = {
     "error": Pool(
         "At one point, a page could not be opened. What did the browser say?",
         {
-            "No internet": {"address": WIKI + "Main_Page", "offline": True},
+            "Press space to play": {"address": WIKI + "Main_Page", "offline": True},
             "This site can't be reached": {"address": "http://intranet.invalid/start"},
             "Your connection is not private": {"address": "https://expired.badssl.com/"},
             "This page isn't working": {"address": "http://{broken}/reports"},
@@ -167,7 +164,6 @@ POOLS = {
         "At one point, one of the browser's own pages was open. Which one?",
         _pages(
             "chrome://",
-            History="history",
             Downloads="downloads",
             Bookmarks="bookmarks",
             Settings="settings",
@@ -180,7 +176,7 @@ POOLS = {
             "Calculator": {"command": ["gnome-calculator"]},
             "Files": {"command": ["nautilus", "--new-window"]},
             "Text Editor": {"command": ["gnome-text-editor", "--new-window"]},
-            "System Monitor": {"command": ["gnome-system-monitor"]},
+            "Characters": {"command": ["gnome-characters"]},
             "Clocks": {"command": ["gnome-clocks"]},
             "Calendar": {"command": ["gnome-calendar"]},
         },
@@ -216,53 +212,54 @@ class Kind:
 KINDS = {
     "reading": Kind(
         "read",
-        tuple(
-            WIKI + n
-            for n in ("Photosynthesis", "Plate_tectonics", "Printing_press", "French_Revolution")
-            + ("Cryptography", "Industrial_Revolution", "Electricity", "Glass", "Algebra")
-            + ("Democracy", "Climate", "Silk_Road")
+        _under(
+            WIKI,
+            "Photosynthesis Plate_tectonics Printing_press French_Revolution "
+            "Cryptography Industrial_Revolution Electricity Glass Algebra Democracy "
+            "Climate Silk_Road",
         ),
         (45, 110),
     ),
     "photos": Kind(
         "read",
-        tuple(
-            GALLERY + n
-            for n in ("Places/Architecture/Bridges", "Astronomy", "Space_exploration")
-            + ("Places/Architecture/Religious_buildings", "Places/Interiors", "Objects/Sculptures")
-            + ("Places/Architecture/Cityscapes", "Places/Industry")
+        _under(
+            GALLERY,
+            "Places/Architecture/Bridges Astronomy Space_exploration "
+            "Places/Architecture/Religious_buildings Places/Interiors "
+            "Objects/Sculptures Places/Architecture/Cityscapes Places/Industry",
         ),
         (30, 70),
-        ("photo",),
+        ("photo", "sight"),
     ),
     "shop": Kind(
         "shop",
-        tuple(
-            f"{SHOP}category/books/{n}/index.html"
-            for n in ("travel_2", "mystery_3", "historical-fiction_4", "sequential-art_5")
-            + ("romance_8", "fiction_10", "nonfiction_13", "science-fiction_16")
-            + ("fantasy_19", "food-and-drink_33")
+        _under(
+            SHOP + "category/books/",
+            "travel_2 mystery_3 historical-fiction_4 sequential-art_5 romance_8 "
+            "fiction_10 nonfiction_13 science-fiction_16 fantasy_19 food-and-drink_33",
+            "/index.html",
         ),
         (25, 60),
         ("book",),
     ),
     "map": Kind(
         "map",
-        tuple(
-            MAP + n
-            for n in ("14/38.7139/-9.1400", "14/48.2085/16.3730", "14/42.3560/-71.0620")
-            + ("14/50.0870/14.4210", "13/59.9130/10.7460", "14/45.4400/12.3300")
-            + ("13/52.3700/4.8950", "14/47.4980/19.0400")
+        _under(
+            MAP,
+            "14/38.7139/-9.1400 14/48.2085/16.3730 14/42.3560/-71.0620 "
+            "14/50.0870/14.4210 13/59.9130/10.7460 14/45.4400/12.3300 13/52.3700/4.8950 "
+            "14/47.4980/19.0400",
         ),
         (40, 90),
         ("island",),
     ),
     "docs": Kind(
         "read",
-        tuple(
-            f"{DOCS}{n}.html"
-            for n in ("itertools", "argparse", "pathlib", "logging", "re", "functools")
-            + ("collections", "subprocess", "typing", "unittest")
+        _under(
+            DOCS,
+            "itertools argparse pathlib logging re functools collections subprocess "
+            "typing unittest",
+            ".html",
         ),
         (45, 110),
         ("module",),
@@ -280,7 +277,6 @@ class Spec:
     minutes: float
     format: str
     events: tuple[tuple[str, str, float], ...]  # pool, the right option, seconds
-    questions: list[dict[str, Any]] = field(default_factory=list, compare=False, hash=False)
 
     @property
     def file(self) -> str:
@@ -396,6 +392,7 @@ def surroundings(folder: Path, form: str) -> dict[str, str]:
     out |= {"LANG": "en_US.UTF-8", "TZ": "UTC", "USER": "desk", "LOGNAME": "desk"}
     out |= {"GSETTINGS_BACKEND": "keyfile", "XDG_CURRENT_DESKTOP": "GNOME"}
     out |= {"XDG_SESSION_TYPE": "wayland", "NO_AT_BRIDGE": "1"}
+    out |= {"GIO_USE_VOLUME_MONITOR": "unix"}  # not the names of the computer's own disks
     if form == "vp8":  # as on a computer without OpenH264, where the recorder takes VP8 by itself
         plugins = folder / "plugins"
         plugins.mkdir()
@@ -416,8 +413,10 @@ def film(spec: Spec, videos: Path) -> dict[str, Any]:
         (folder / "plan.json").write_text(json.dumps(plan(spec), indent=1))
         with (folder / "desk.log").open("wb") as told:
             subprocess.run(
-                ["dbus-run-session", "--", "/usr/bin/python3", "-u"]
-                + [str(Path(__file__).with_name("desk.py")), str(folder / "plan.json"), tmp],
+                [
+                    *("dbus-run-session", "--", "/usr/bin/python3", "-u"),
+                    *(str(Path(__file__).with_name("desk.py")), str(folder / "plan.json"), tmp),
+                ],
                 env=surroundings(folder, spec.format),
                 stdin=subprocess.DEVNULL,
                 stdout=told,
@@ -441,21 +440,40 @@ def film(spec: Spec, videos: Path) -> dict[str, Any]:
 # when each event was in view, by the video's own clock
 
 
-def small(path: Path) -> Iterator[tuple[float, np.ndarray[Any, Any]]]:
+TILE = 10  # pixels of a frame made 160 by 90
+
+
+def small(path: Path, spans: list[tuple[float, float]]) -> tuple[Any, Any]:
+    """The times of all frames of a recording, and those within ``spans`` small and grey, each
+    span's with the one before it: the recorder writes none while nothing changes."""
+
+    def grey(frame: av.VideoFrame) -> Any:
+        return frame.reformat(width=160, height=90, format="gray").to_ndarray().astype(np.int16)
+
+    times: list[float] = []
+    frames: dict[int, Any] = {}
+    last = None
     with av.open(str(path)) as c:
         stream = c.streams.video[0]
-        stream.thread_type = "AUTO"
+        stream.codec_context.thread_type = "AUTO"
         for frame in c.decode(stream):
-            if frame.pts is not None and frame.time_base is not None:
-                grey = frame.reformat(width=160, height=90, format="gray")
-                yield float(frame.pts * frame.time_base), grey.to_ndarray().astype(np.int16)
+            if frame.pts is None or frame.time_base is None:
+                continue
+            times.append(float(frame.pts * frame.time_base))
+            if any(a <= times[-1] <= b for a, b in spans):
+                if last is not None and len(times) - 2 not in frames:
+                    frames[len(times) - 2] = grey(last)
+                frames[len(times) - 1] = grey(frame)
+            last = frame
+    return np.array(times), frames
 
 
 def in_view(path: Path, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Add ``t0`` and ``t1``: from the first frame that looks like the middle of the event to the
-    first one after it that doesn't. Compared is only what the event changed."""
-    seen = list(small(path))
-    times = np.array([t for t, _ in seen])
+    """Add ``t0`` and ``t1``: from the first frame that shows the event as its middle does to the
+    first one after it that doesn't. Compared are the parts of the picture where the event has put
+    something, and four of five have to be there: the top of a page that is still loading, or an
+    empty window, is not the event yet."""
+    times, frames = small(path, [(e["began"] - 1, e["closed"] + 3) for e in events])
     out = []
     for e in events:
 
@@ -463,23 +481,49 @@ def in_view(path: Path, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
             return max(int(np.searchsorted(times, t, side="right")) - 1, 0)
 
         middle, before = at((e["shown"] + e["closed"]) / 2), at(e["began"] - 0.3)
-        there, gone = seen[middle][1], seen[before][1]
+        there, gone = frames[middle], frames[before]
         changed = np.abs(there - gone) > 12
-        if changed.mean() < 0.01:
+        ground = np.median(there[changed]) if changed.any() else 0
+        drawn = changed & (np.abs(there - ground) > 12)
+        parts = []
+        for y in range(0, 90, TILE):
+            for x in range(0, 160, TILE):
+                tile = np.s_[y : y + TILE, x : x + TILE]
+                if (mask := drawn[tile]).sum() >= 5:
+                    without = [np.abs(there[tile] - g)[mask].mean() for g in (gone[tile], ground)]
+                    parts.append((tile, mask, min(without) / 2))
+        if len(parts) < 4:
             raise ValueError(f"{path.name}: nothing to be seen of {e['label']}")
-        full = np.abs(there - gone)[changed].mean()
 
-        def like(i: int, there: Any = there, changed: Any = changed, full: Any = full) -> bool:
-            return bool(np.abs(seen[i][1] - there)[changed].mean() < full / 2)
+        def shows(i: int, there: Any = there, parts: Any = parts) -> bool:
+            if i not in frames:
+                return False
+            off = np.abs(frames[i] - there)
+            return sum(off[tile][mask].mean() < half for tile, mask, half in parts) >= 0.8 * len(
+                parts
+            )
 
         first = last = middle
-        while first > 0 and like(first - 1):
+        while shows(first - 1):
             first -= 1
-        while last + 1 < len(seen) and like(last + 1):
+        while shows(last + 1):
             last += 1
-        t1 = times[last + 1] if last + 1 < len(seen) else e["closed"]
+        t1 = times[last + 1] if last + 1 < len(times) else e["closed"]
         out.append(e | {"t0": round(float(times[first]), 3), "t1": round(float(t1), 3)})
     return out
+
+
+def as_asked(e: dict[str, Any]) -> bool:
+    """Whether what opened is what was to open, going by its title or its text. Without a network
+    the browser shows an error instead, with the name of the site for a title."""
+    thing, title = POOLS[e["pool"]].things[e["label"]], e["title"]
+    if e["pool"] == "error":
+        return e["label"] in e["said"].replace("\u2019", "'")
+    if e["pool"] in ("animal", "instrument", "fruit", "sight", "module", "book"):
+        return bool(title.startswith(e["label"]))
+    if e["pool"] == "photo":
+        return bool(title.startswith(unquote(thing["address"].rpartition("/")[2])))
+    return title not in ("", urlsplit(thing.get("address", "")).hostname)
 
 
 def make(spec: Spec, folder: Path) -> dict[str, Any]:
@@ -488,6 +532,8 @@ def make(spec: Spec, folder: Path) -> dict[str, Any]:
     lengths = {e["label"]: e["seconds"] for e in plan(spec)["events"]}
     if [e["label"] for e in happened["events"]] != list(lengths):
         raise RuntimeError(f"{spec.name}: not everything happened")
+    if wrong := [f"{e['label']}: {e['title']}" for e in happened["events"] if not as_asked(e)]:
+        raise RuntimeError(f"{spec.name}: something else opened: {', '.join(wrong)}")
     events = in_view(folder / "videos" / spec.file, happened["events"])
     events = [e | {"seconds": lengths[e["label"]]} for e in events]
     return {

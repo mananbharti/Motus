@@ -734,7 +734,7 @@ def hits(rows: Iterable[dict[str, Any]]) -> str:
     """How many events had at least one of a method's frames in them, by the event's length."""
     cells: dict[tuple[int, str], dict[str, list[bool]]] = defaultdict(lambda: defaultdict(list))
     for r in rows:
-        if r["task"] != "screens" or "frames" not in r:
+        if r["task"] not in ("screens", "sites") or "frames" not in r:
             continue
         t0, t1 = float(r["meta"]["t0"]), float(r["meta"]["t1"])
         hit = any(t0 <= t < t1 for t, _ in r["frames"])

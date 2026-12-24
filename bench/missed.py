@@ -1,6 +1,7 @@
-"""Why MOTUS misses events of the ``screens`` task: was the moment looked at at all?
+"""Why MOTUS misses events of screen recordings: was the moment looked at at all?
 
     python -m bench.missed bench/results/test-2b-screens --split test
+    python -m bench.missed bench/results/test-2b-sites --split test --task sites
 
 An event counts as shown when a frame falls within the time it is in view. If none does, either
 the shortlist had no moment of it, so no thumbnail was taken, or one was and other moments were
@@ -54,13 +55,16 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="python -m bench.missed")
     p.add_argument("run", type=Path)
     p.add_argument("--split", choices=["dev", "test"], default="dev")
+    p.add_argument("--task", choices=["screens", "sites"], default="screens")
+    p.add_argument("--method", default=OURS, help="MOTUS, or MOTUS at another frame size")
     p.add_argument("--data", type=Path, default=Path("data"))
     p.add_argument("--tex", type=Path, help="also write the numbers to this file, for LaTeX")
     p.add_argument("--prefix", default="", help="goes before the numbers' names")
     a = p.parse_args(argv)
     rows = [json.loads(line) for line in (a.run / "rows.jsonl").open()]
-    ours = [r for r in rows if r["method"] == OURS and r["budget"] in (8, 16) and "frames" in r]
-    paths = {q.video: q.path for q in load("screens", a.split, a.data).questions}
+    ours = [r for r in rows if r["method"] == a.method and r["budget"] in (8, 16)]
+    ours = [r for r in ours if r["task"] == a.task and "frames" in r]
+    paths = {q.video: q.path for q in load(a.task, a.split, a.data).questions}
     found = fates(ours, paths)
     body, named = [], {}
     for (budget, kind), c in sorted(found.items()):

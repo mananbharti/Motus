@@ -26,6 +26,7 @@ import numpy as np
 from bench.data import datasets
 from bench.methods import CONTEXT, SPEECH
 from bench.score import cluster_ci, mcnemar, read
+from bench.tasks import MADE
 
 Rows = dict[tuple[str, str, int], dict[str, dict[str, Any]]]  # (task, method, N) -> qid -> row
 
@@ -389,7 +390,7 @@ def numbers(t: Rows) -> dict[str, str]:
             kinds[str(r["meta"].get("duration") or r["meta"].get("kind"))].append(r["correct"])
         if len(kinds) > 1:
             out |= {f"acc/{at}/{k}": points(float(np.mean(v))) for k, v in kinds.items()}
-        if task in ("screens", "talks"):
+        if task in MADE:
             for seconds in (None, *sorted({float(r["meta"]["seconds"]) for r in cell.values()})):
                 share = caught(cell, seconds)
                 where = at if seconds is None else f"{at}/{seconds:g}"

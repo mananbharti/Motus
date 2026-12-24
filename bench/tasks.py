@@ -4,7 +4,8 @@ Video-MME: options come as "A. ..." and the answer as a letter; subtitles are th
 SRT files (data/videomme/subtitles/**/<videoID>.srt). EgoSchema (the public-answer subset):
 options come as "A. ...", the answer as a 0-based index; no subtitles. Screens: synthetic screen
 recordings with brief events, made by ``bench.screens``, which also writes their questions.
-Talks: synthetic recordings of someone talking through numbered pages (``bench.talks``).
+Talks: synthetic recordings of someone talking through numbered pages (``bench.talks``). Sites:
+real websites, filmed on a desktop of their own while a script uses them (``bench.sites``).
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from pathlib import Path
 from bench.data import datasets
 
 LETTERS = "ABCDE"
-MADE = ("screens", "talks")  # synthetic: ``python -m bench.<task>`` makes them
+MADE = ("screens", "talks", "sites")  # not downloaded: ``python -m bench.<task>`` makes them
 TASKS = ("videomme", "egoschema", *MADE)
 DURATIONS = ("short", "medium", "long")  # Video-MME's classes: under 2.5 min, 4-15, 30-60
 
