@@ -191,18 +191,24 @@ def test_real_websites_are_a_question_of_their_own(
     assert title == "7. Real websites" and (v.wins, v.losses, v.delta) == (12, 0, 0.5)
 
     head, body = report.by_part(t, "sites", "seconds")
-    assert head == ["Method", "N", "2", "16"]  # as numbers, not as words
-    assert body[0] == ["MOTUS", "8", "75 (100)", "75 (100)"]
-    assert body[1] == ["Even sampling", "8", "25 (100)", "25 (0)"]
-    assert body[2] == ["claude-real-video", "16", "--", "0 (0)"]
-    assert report.by_part(t, "sites", "codec")[1][0] == ["MOTUS", "8", "100 (100)", "50 (100)"]
+    assert head == ["Method", "N", "All", "2 s", "16 s"]  # as numbers, not as words
+    assert body[0] == ["MOTUS", "8", "75 (100)", "75 (100)", "75 (100)"]
+    assert body[1] == ["Even sampling", "8", "25 (50)", "25 (100)", "25 (0)"]
+    assert body[2] == ["claude-real-video", "16", "0 (0)", "--", "0 (0)"]
+    head, body = report.by_part(t, "sites", "codec", only=["scout-320"])
+    assert head[3:] == ["H.264", "VP8"]
+    assert body == [["MOTUS", "8", "75 (100)", "100 (100)", "50 (100)"]]
 
     (tmp_path / "rows.jsonl").write_text("\n".join(json.dumps(r) for r in given))
-    report.main([str(tmp_path)])
+    page = tmp_path / "page.md"
+    marks = ("results", "seconds")
+    page.write_text("".join(f"<!-- s/{m}:start -->\n\n<!-- s/{m}:end -->\n" for m in marks))
+    report.main([str(tmp_path), "--prefix", "s/", "--into", str(page)])
+    assert "| Method | N | All | 2 s | 16 s |" in page.read_text(encoding="utf-8")
     out = capsys.readouterr().out
     assert "| Real websites | scout-320 | uniform-320 | 8 | 24 | 75.0 | 25.0 | +50.0 [" in out
     assert "### Real websites by what the person does: % right (% of events on a frame)" in out
-    assert "| MOTUS | 8 | 75 (100) | 75 (100) |" in out
+    assert "| MOTUS | 8 | 75 (100) | 75 (100) | 75 (100) |" in out
 
 
 def test_accuracy_by_kind_of_video() -> None:

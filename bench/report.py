@@ -373,23 +373,31 @@ def main_table(
 
 
 def by_part(
-    t: Rows, task: str, part: str, budgets: Sequence[int] = (8, 16)
+    t: Rows,
+    task: str,
+    part: str,
+    budgets: Sequence[int] = (8, 16),
+    only: Collection[str] = NAMES,
 ) -> tuple[list[str], list[list[str]]]:
     """For recordings: right answers in %, and in brackets the % of events with a frame in them, by
-    how long the event was there, what kind of recording it is, or its format."""
+    how long the event was there, what the person does, or the format of the recording."""
     of = {(m, n): t[task, m, n] for m in NAMES for n in budgets if t.get((task, m, n))}
     known = {str(r["meta"][part]) for cell in of.values() for r in cell.values()}
     values = sorted(known, key=float if part == "seconds" else str)
     body = []
     for (method, n), cell in of.items():
+        if method not in only:
+            continue
         cells = []
-        for value in values:
-            some = {q: r for q, r in cell.items() if str(r["meta"][part]) == value}
+        for value in ("all", *values):
+            some = {q: r for q, r in cell.items() if value in ("all", str(r["meta"][part]))}
             share = caught(some)
             seen = "" if share is None else f" ({100 * share:.0f})"
             cells.append(f"{100 * accuracy(some)[0]:.0f}{seen}" if some else "--")
         body.append([NAMES[method], str(n), *cells])
-    return ["Method", "N", *values], body
+    names = {"h264": "H.264", "vp8": "VP8"}
+    ending = " s" if part == "seconds" else ""
+    return ["Method", "N", "All", *(names.get(v, v + ending) for v in values)], body
 
 
 def numbers(t: Rows) -> dict[str, str]:
@@ -643,6 +651,10 @@ def main(argv: list[str] | None = None) -> None:
         page = path.read_text(encoding="utf-8")
         try:  # the marks for a second model have its prefix: <!-- 8b/results:start -->
             page = between(page, f"{a.prefix}results", partial(main_table, t))
+            for part in PARTS:
+                if f"<!-- {a.prefix}{part}:start" in page:
+                    table_of = partial(by_part, t, "sites", part)
+                    page = between(page, f"{a.prefix}{part}", table_of)
             if timed and "<!-- times:start" in page:
                 page = between(page, "times", partial(times_table, timed))
         except ValueError as e:
