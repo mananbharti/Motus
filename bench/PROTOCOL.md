@@ -261,3 +261,8 @@ It may be here as well.
 didn't open or showed an error page instead, or one that can't be found in the picture. The program
 decides that, and I look at a picture of every event, before any method has seen a recording. How
 many were filmed again is reported. Afterwards no recording is replaced.
+
+**The frame size is 320 px**, decided the same evening, while the test recordings were being filmed.
+With the middle of the event among the frames, the two models together were right on 65 of the 72
+questions at 320 px (90.3%), 68 at 448 px and 71 at 640 px. So N = 8 buys 14 frames and N = 16 buys
+28, as in the first test.

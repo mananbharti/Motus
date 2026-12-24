@@ -175,6 +175,36 @@ def test_answers_are_counted_by_whether_a_frame_showed_the_event() -> None:
     assert f"guessed/{at}/slides" not in found and found[f"caught/{at}"] == "75"
 
 
+def test_real_websites_are_a_question_of_their_own(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    given = []
+    for i in range(24):
+        meta = {"t0": "10", "t1": "12", "seconds": ("16", "2")[i % 2]}
+        meta |= {"kind": ("map", "shop")[i % 2], "codec": ("h264", "vp8")[i // 12]}
+        for method, right, x in (("scout", i < 18, 11.0), ("uniform", i < 6, 5.0 + i % 2 * 6)):
+            shown = [[x, 320]]
+            given.append(row("sites", f"{method}-320", 8, i, right, frames=shown, meta=meta))
+    given.append(row("sites", "claude-real-video-320", 16, 0, False, meta=given[0]["meta"]))
+    t = report.table(given)
+    ((title, (v,)),) = [(k, v) for k, v in report.families(t).items() if v]
+    assert title == "7. Real websites" and (v.wins, v.losses, v.delta) == (12, 0, 0.5)
+
+    head, body = report.by_part(t, "sites", "seconds")
+    assert head == ["Method", "N", "2", "16"]  # as numbers, not as words
+    assert body[0] == ["MOTUS", "8", "75 (100)", "75 (100)"]
+    assert body[1] == ["Even sampling", "8", "25 (100)", "25 (0)"]
+    assert body[2] == ["claude-real-video", "16", "--", "0 (0)"]
+    assert report.by_part(t, "sites", "codec")[1][0] == ["MOTUS", "8", "100 (100)", "50 (100)"]
+
+    (tmp_path / "rows.jsonl").write_text("\n".join(json.dumps(r) for r in given))
+    report.main([str(tmp_path)])
+    out = capsys.readouterr().out
+    assert "| Real websites | scout-320 | uniform-320 | 8 | 24 | 75.0 | 25.0 | +50.0 [" in out
+    assert "### Real websites by what the person does: % right (% of events on a frame)" in out
+    assert "| MOTUS | 8 | 75 (100) | 75 (100) |" in out
+
+
 def test_accuracy_by_kind_of_video() -> None:
     kinds = [{"duration": k} for k in ("long", "short")]
     given = [

@@ -55,6 +55,7 @@ NAMES = {
 }
 TASKS = {
     "screens": "Screens (synthetic)",
+    "sites": "Real websites",
     "videomme": "Video-MME",
     "egoschema": "EgoSchema",
     "talks": "Talks (synthetic)",
@@ -66,6 +67,7 @@ KINDS = {
     "medium": "Video-MME, medium",
     "long": "Video-MME, long",
 }
+PARTS = {"seconds": "seconds in front", "kind": "what the person does", "codec": "format"}
 SURE = 0.8  # belief in an answer at which nobody asks again; set on the dev split
 
 
@@ -259,7 +261,7 @@ HEAD = (
 
 
 def families(t: Rows) -> dict[str, list[Versus]]:
-    """The comparisons of the protocol's questions 1, 2, 4 and 5."""
+    """The comparisons of the protocol's questions, all but the third."""
 
     def all_of(task: str, a: str, others: Sequence[str]) -> list[Versus]:
         found = [versus(t, task, a, b, n) for b in others for n in (8, 16)]
@@ -280,6 +282,7 @@ def families(t: Rows) -> dict[str, list[Versus]]:
         "4. What looking is worth": all_of("screens", OURS, [NO_LOOKS]),
         "5. The first allocator": all_of("videomme", "motus", ["uniform"]),
         "6. What is said": [v for v in said if v is not None],
+        "7. Real websites": all_of("sites", OURS, [EVEN, *TOOLS]),
     }
 
 
@@ -367,6 +370,26 @@ def main_table(
         if any(c != "--" for c in cells):
             body.append([name, *cells])
     return head, body
+
+
+def by_part(
+    t: Rows, task: str, part: str, budgets: Sequence[int] = (8, 16)
+) -> tuple[list[str], list[list[str]]]:
+    """For recordings: right answers in %, and in brackets the % of events with a frame in them, by
+    how long the event was there, what kind of recording it is, or its format."""
+    of = {(m, n): t[task, m, n] for m in NAMES for n in budgets if t.get((task, m, n))}
+    known = {str(r["meta"][part]) for cell in of.values() for r in cell.values()}
+    values = sorted(known, key=float if part == "seconds" else str)
+    body = []
+    for (method, n), cell in of.items():
+        cells = []
+        for value in values:
+            some = {q: r for q, r in cell.items() if str(r["meta"][part]) == value}
+            share = caught(some)
+            seen = "" if share is None else f" ({100 * share:.0f})"
+            cells.append(f"{100 * accuracy(some)[0]:.0f}{seen}" if some else "--")
+        body.append([NAMES[method], str(n), *cells])
+    return ["Method", "N", *values], body
 
 
 def numbers(t: Rows) -> dict[str, str]:
@@ -588,6 +611,10 @@ def main(argv: list[str] | None = None) -> None:
         ask_again(t, "screens", method)
     print(answers(t))
     print("### Accuracy, %\n\n" + markdown(*main_table(t)))
+    if any(task == "sites" for task, *_ in t):
+        for part, name in PARTS.items():
+            print(f"### Real websites by {name}: % right (% of events on a frame)\n")
+            print(markdown(*by_part(t, "sites", part)))
     if heard:
         print("## With matching speech, from the same tokens\n\n" + answers(heard))
         for layout in LAYOUTS:
