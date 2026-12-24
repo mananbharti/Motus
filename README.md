@@ -28,8 +28,8 @@ uploaded. Or read the **[documentation](https://motus-mcp.pages.dev/docs)**.
 - **On your computer.** No graphics card and no account. Only the frames and words that the agent
   asks for leave MOTUS.
 
-> **Status: first release.** What is described here works and is tested on Linux, macOS and Windows.
-> [What hasn't been tested yet](#not-tested-yet) is listed, too.
+> **Status: early version.** What is described here works, and its tests pass on Linux, macOS and
+> Windows. [What hasn't been tested yet](#not-tested-yet) is listed, too.
 
 <a id="use-it-from-an-agent-mcp-stdio"></a>
 
@@ -124,6 +124,10 @@ methods spend the same tokens: N is a budget that buys 14 small frames at N = 8 
 - **Speech that explains a picture:** clearly ahead. In made-up talks, the model is right on 81.2%
   with MOTUS and on 30.2% with even sampling and the same speech.
 - **Films and everyday clips:** no measurable difference, whoever picks the frames.
+- **Speed:** on a laptop's processor, the first 28 frames of a three-minute clip are ready after 0.4
+  seconds, and those of a film of about 40 minutes after 5.2. The ways of claude-real-video and
+  videoctx go through every frame, which takes 27.2 and 43.5 seconds for the film. Even sampling looks
+  at nothing first and needs 0.4.
 - **A larger model** (Qwen3-VL-8B), shown the same frames, gets more right on screens: 62.5% and
   75.3% with MOTUS, 44.4% and 59.7% with even sampling.
 - **The closest rival** is claude-real-video. MOTUS's lead over it on screens is clear only at N = 16

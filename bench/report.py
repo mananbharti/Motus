@@ -15,8 +15,9 @@ import argparse
 import json
 import re
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -58,11 +59,11 @@ TASKS = {
     "talks": "Talks (synthetic)",
 }
 KINDS = {
-    "screens": "Screens, 2-16 min",
-    "egoschema": "EgoSchema, 3 min",
+    "screens": "Screens",
+    "egoschema": "EgoSchema",
     "short": "Video-MME, short",
-    "medium": "Video-MME, 4-15 min",
-    "long": "Video-MME, 30-60 min",
+    "medium": "Video-MME, medium",
+    "long": "Video-MME, long",
 }
 SURE = 0.8  # belief in an answer at which nobody asks again; set on the dev split
 
@@ -497,16 +498,27 @@ def seconds(rows: Iterable[dict[str, Any]]) -> dict[tuple[str, str], dict[str, f
     return out
 
 
-def times_table(found: dict[tuple[str, str], dict[str, float]]) -> tuple[list[str], list[Any]]:
+def times_table(
+    found: dict[tuple[str, str], dict[str, float]], only: Collection[str] = NAMES
+) -> tuple[list[str], list[list[str]]]:
     """Seconds before the first answer about a video can start."""
     kinds = [k for k in KINDS if any(key[0] == k for key in found)]
     head = ["Method", *(KINDS[k] for k in kinds)]
     body = []
-    for method, name in NAMES.items():
+    for method, name in ((m, name) for m, name in NAMES.items() if m in only):
         cells = [found.get((k, method)) for k in kinds]
         if any(cells):
             body.append([name, *(f"{c['first']:.1f}" if c else "--" for c in cells)])
     return head, body
+
+
+def answering(rows: Iterable[dict[str, Any]]) -> dict[tuple[str, str, int], float]:
+    """Median seconds that the model took for an answer, by set, method and budget."""
+    took = defaultdict(list)
+    for r in rows:
+        if r.get("vlm_s") is not None:
+            took[r["task"], r["method"], r["budget"]].append(r["vlm_s"])
+    return {k: float(np.median(v)) for k, v in took.items()}
 
 
 def plot(t: Rows, task: str) -> str:
@@ -526,27 +538,32 @@ def markdown(head: Sequence[str], body: Iterable[Sequence[str]]) -> str:
     return "\n".join([rows[0], "|---|" + "---:|" * (len(head) - 1), *rows[1:]]) + "\n"
 
 
-def between(path: Path, t: Rows, prefix: str = "") -> None:
-    """Put the accuracies between the two ``results`` marks of a Markdown file. The first mark may
-    name the methods to show: ``<!-- results:start scout-320 uniform-320 -->``. The marks for a
-    second model have its prefix: ``<!-- 8b/results:start -->``."""
-    page = path.read_text(encoding="utf-8")
-    first, last = f"<!-- {prefix}results:start", f"<!-- {prefix}results:end -->"
+def between(page: str, mark: str, table: Callable[..., tuple[list[str], list[list[str]]]]) -> str:
+    """The Markdown ``page`` with the table between its two marks, ``<!-- results:start -->`` and
+    ``<!-- results:end -->``. The first may name the methods to show:
+    ``<!-- results:start scout-320 uniform-320 -->``."""
+    first, last = f"<!-- {mark}:start", f"<!-- {mark}:end -->"
     places = re.findall(rf"{re.escape(first)}([^>]*)-->\n.*?{re.escape(last)}", page, re.S)
     if len(places) != 1:
-        raise SystemExit(f"{path} has no place for {prefix}results")
+        raise ValueError(f"no place for {mark}")
     only = places[0].split()
     if unknown := set(only) - set(NAMES):
-        raise SystemExit(f"{path} asks for unknown methods: {', '.join(sorted(unknown))}")
+        raise ValueError(f"unknown methods: {', '.join(sorted(unknown))}")
     start = page.index("-->\n", page.index(first)) + len("-->\n")
-    rows = markdown(*main_table(t, only=only or NAMES))
-    page = f"{page[:start]}\n{rows}\n{page[page.index(last) :]}"
-    path.write_text(page, encoding="utf-8")
+    return f"{page[:start]}\n{markdown(*table(only=only or NAMES))}\n{page[page.index(last) :]}"
 
 
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="python -m bench.report")
     p.add_argument("runs", type=Path, nargs="+", help="run folders, all of one model")
+    p.add_argument(
+        "--timed",
+        type=Path,
+        action="append",
+        default=[],
+        metavar="RUN",
+        help="a run on an idle machine, read for its times only; may be given again",
+    )
     p.add_argument("--tex", type=Path, help="also write every number to this file, for LaTeX")
     p.add_argument("--plot", type=Path, help="and accuracy on screens against tokens to this one")
     p.add_argument("--prefix", default="", help="goes before the names and marks, e.g. 8b/")
@@ -556,13 +573,15 @@ def main(argv: list[str] | None = None) -> None:
         action="append",
         default=[],
         metavar="PAGE",
-        help="also put the table of accuracies into this Markdown file; may be given again",
+        help="also put the tables into this Markdown file; may be given again",
     )
     a = p.parse_args(argv)
     files = [r / "rows.jsonl" for r in a.runs if (r / "rows.jsonl").is_file()]
     if not files:
         raise SystemExit("no rows.jsonl found")
-    timed = seconds(read(r / "plans.jsonl" for r in a.runs if (r / "plans.jsonl").is_file()))
+    plans = [r / "plans.jsonl" for r in (*a.runs, *a.timed) if (r / "plans.jsonl").is_file()]
+    timed = seconds(read(plans))
+    answered = answering(read(r / "rows.jsonl" for r in a.timed if (r / "rows.jsonl").is_file()))
     t, heard = table(read(files)), table(read(files), "budgeted")
     for method in (OURS, EVEN):
         ask_again(t, "screens", method)
@@ -577,6 +596,10 @@ def main(argv: list[str] | None = None) -> None:
         print("### Without it in the prompt, %\n\n" + markdown(*main_table(heard)))
     if timed:
         print("### Seconds before the first answer, median\n\n" + markdown(*times_table(timed)))
+    if answered:
+        head = ["Set", "Method", "N", "Seconds"]
+        body = [[task, m, str(n), f"{s:.2f}"] for (task, m, n), s in sorted(answered.items())]
+        print("### Seconds the model takes to answer, median\n\n" + markdown(head, body))
     if a.tex is not None:
         found = numbers(t) | {f"heard/{k}": v for k, v in numbers(heard).items()}
         found |= {f"ceiling/{m}": points(v) for m, v in ceilings(read(files)).items()}
@@ -584,11 +607,19 @@ def main(argv: list[str] | None = None) -> None:
             found[f"videos/{kind}/{m}"] = f"{took['videos']:.0f}"
             for part in ("first", "later", "analysis"):
                 found[f"{part}/{kind}/{m}"] = f"{took[part]:.1f}"
+        found |= {f"answer/{task}/{m}/{n}": f"{s:.1f}" for (task, m, n), s in answered.items()}
         a.tex.write_text(tex({a.prefix + k: v for k, v in sorted(found.items())}))
     if a.plot is not None:
         a.plot.write_text(plot(t, "screens"))
-    for page in a.into:
-        between(page, t, a.prefix)
+    for path in a.into:
+        page = path.read_text(encoding="utf-8")
+        try:  # the marks for a second model have its prefix: <!-- 8b/results:start -->
+            page = between(page, f"{a.prefix}results", partial(main_table, t))
+            if timed and "<!-- times:start" in page:
+                page = between(page, "times", partial(times_table, timed))
+        except ValueError as e:
+            raise SystemExit(f"{path}: {e}") from None
+        path.write_text(page, encoding="utf-8")
 
 
 if __name__ == "__main__":

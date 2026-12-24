@@ -77,6 +77,39 @@ The first three questions again, answered by Qwen3-VL-8B. It was shown the very 
 3. **No price elsewhere.** MOTUS minus even sampling is +0.3 [−1.3, +1.9]. At most 3 points worse:
    **yes**. No gain here either.
 
+### How long it takes
+
+Median seconds from a new file to the 28 frames of the first question, on the processor of a laptop
+(Core i7-14650HX) that did nothing else, with at most 8 threads. These are development videos: 24
+screen recordings of 2 to 16 minutes, 8 clips of 3 minutes from EgoSchema, and from Video-MME 6 short
+videos (1 to 2 minutes), 6 medium ones (5 to 14) and 4 long ones (33 to 42).
+
+<!-- times:start -->
+
+| Method | Screens | EgoSchema | Video-MME, short | Video-MME, medium | Video-MME, long |
+|---|---:|---:|---:|---:|---:|
+| MOTUS | 0.6 | 0.4 | 0.4 | 1.9 | 5.2 |
+| MOTUS, packets only | 0.2 | 0.2 | 0.4 | 1.4 | 3.5 |
+| Even sampling | 0.3 | 0.4 | 0.3 | 0.4 | 0.4 |
+| Keyframes | 0.1 | 0.2 | 0.1 | 0.3 | 0.4 |
+| Scene score (FFmpeg) | 1.6 | 1.2 | 1.0 | 5.3 | 20.1 |
+| mpdecimate (FFmpeg) | 2.4 | 1.3 | 1.2 | 6.8 | 25.2 |
+| videoctx | 3.6 | 3.4 | 1.8 | 11.4 | 43.5 |
+| claude-real-video | 3.2 | 1.6 | 1.3 | 6.9 | 27.2 |
+| First allocator, with motion vectors | 0.5 | 1.7 | 1.2 | 7.7 | 28.0 |
+
+<!-- times:end -->
+
+- Even sampling and keyframes are the fastest on long videos: they look at nothing but the frames they
+  send.
+- To compare all frames, a method has to decode the whole video. MOTUS decodes what it takes a look
+  at, and the sound, which is more than half of its time in a long film.
+- The next question about the same video takes any of them less than half a second. The model itself
+  needs 0.8 seconds to answer from 28 frames, on the laptop's graphics card.
+- videoctx and claude-real-video are timed as they are rebuilt here, not as whole tools. The second
+  one runs the `ffmpeg` that is installed. This was the static build of 7.0.2: the 9.0.3 from Fedora
+  decodes H.264 on a single thread and took almost five times as long for the films.
+
 ### Where it loses, and why
 
 - On recordings of a page being scrolled, claude-real-video is ahead: 58.3 to 45.8 at N = 8 and
@@ -114,7 +147,9 @@ frames differs. Budgets are matched in tokens, captions included.
 - `videoctx`: that tool's contact sheet, the middle frame of each shot. Its shot detector follows
   PySceneDetect 0.7.4 and was checked piece by piece, not against the library itself.
 - `claude-real-video`: the frames that tool keeps, capped by its own rule. The duplicate filter kept
-  the same 4,256 of 5,299 candidates as the tool's own code on 18 videos.
+  the same 4,256 of 5,299 candidates as the tool's own code on 18 videos. Which frames it keeps also
+  depends a little on the version of `ffmpeg`. The test used 9.0.3; with 7.0.2 it was right on 52.1%
+  and 61.1% on screens, instead of 52.4% and 63.2%.
 
 The last two are rebuilt from the source of videoctx 0.1.5 and claude-real-video 2.1.0, at a pinned
 commit ([`external.py`](external.py)). Only their choice of frames is compared, not their prompts or
@@ -137,6 +172,9 @@ uv run python -m bench.run --task screens --split test --backend qwen3vl-2b --un
     --match tokens --budgets 8,16 --name test-2b-screens \
     --methods uniform-320,scout-320,videoctx-320,claude-real-video-320
 uv run python -m bench.report bench/results/test-2b-*  # the protocol's questions, answered
+uv run python -m bench.run --task screens --split dev --backend qwen3vl-2b --plan-only \
+    --match tokens --budgets 16 --cache bench/cache/quiet --name times \
+    --methods uniform-320,scout-320                    # how long it takes, on an idle machine
 ```
 
 The larger model takes `--backend qwen3vl-8b --ctx 8192` and names of its own, such as
@@ -147,11 +185,11 @@ Which events a picker catches can be seen without any model or graphics card:
 
 ## The raw answers
 
-Results are written to `bench/results/`, which git ignores. Those of the held-out test are attached
-to [release 0.1.0](https://github.com/mananbharti/Motus/releases/tag/v0.1.0), one line per answer:
+Results are written to `bench/results/`, which git ignores. Those of the held-out test, the
+development questions and the measured times are attached to
+[version 0.1.0a2](https://github.com/mananbharti/Motus/releases/tag/v0.1.0a2), one line per answer:
 ids, frames, tokens, and whether it was right. The texts of the datasets are left out, and so are
-letters that would give away their right answers. Those of the development questions are
-[in the history](https://github.com/mananbharti/Motus/tree/73ae3f9/bench/results).
+letters that would give away their right answers.
 
 ## What is where
 

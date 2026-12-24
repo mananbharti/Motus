@@ -177,9 +177,10 @@ one set of files, whose checksums are in `bench/splits/recordings_v1.sha256`
 row threading off, which gave the same file in 12 of 12 tries.
 
 **Where the result files are.** They had grown to 35 MB and were taken out of the source code. "The
-result files here", above, are those in [the history](https://github.com/mananbharti/Motus/tree/73ae3f9/bench/results);
-those of the test will be attached to release 0.1.0. "The master doc" is the design document that MOTUS
-started from, which is not public; its allocator is `motus frames --picker segments`.
+result files here", above, are now attached to
+[version 0.1.0a2](https://github.com/mananbharti/Motus/releases/tag/v0.1.0a2). "The master doc" is the
+design document that MOTUS started from, which is not public; its allocator is
+`motus frames --picker segments`.
 
 ## Notes of 24 December 2026
 
@@ -207,3 +208,16 @@ code after.
 that it was right. So result files that are passed on no longer hold letters for questions of
 Video-MME and EgoSchema, only whether an answer was right, and how much of the model's belief lay on
 the right one.
+
+**Times.** Taken on development videos at N = 16, with at most 8 threads, while nothing else ran on the
+laptop. The way of claude-real-video runs the `ffmpeg` that is installed. Fedora's 9.0.3 decodes H.264
+with OpenH264 on one thread and has no decoder for HEVC, which made that method look almost five times
+slower on long films than it is with a common build. So it was timed again with the static build of
+7.0.2, and only these times are reported.
+
+**Another FFmpeg, other frames.** With 7.0.2 the same method also keeps slightly different frames. That
+version scales pictures a little differently, and what passes for a near-duplicate changes with it. The
+test had used 9.0.3. So the method was run once more on the test recordings of screens, with 7.0.2: on
+231 of 288 questions the frames were the same, and so were all answers; in all, it was right on 52.1%
+and 61.1% instead of 52.4% and 63.2%. The results of the test stay those of 9.0.3, the better of the
+two for that method.

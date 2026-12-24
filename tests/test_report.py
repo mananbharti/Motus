@@ -204,9 +204,24 @@ def test_times_are_medians_over_videos(tmp_path: Path, capsys: pytest.CaptureFix
     assert got["long", "scout-320"] == pytest.approx(want)
     (tmp_path / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows()))
     (tmp_path / "plans.jsonl").write_text("".join(json.dumps(r) + "\n" for r in plans))
-    report.main([str(tmp_path), "--tex", str(tmp_path / "n.tex")])
-    assert "| MOTUS | 2.4 |" in capsys.readouterr().out
-    assert r"n@first/long/scout-320\endcsname{2.4}" in (tmp_path / "n.tex").read_text()
+    page = tmp_path / "page.md"
+    marks = "<!-- results:start -->\n<!-- results:end -->\n<!-- times:start scout-320 -->\nold\n"
+    page.write_text(marks + "<!-- times:end -->\nrest\n")
+    quiet = tmp_path / "quiet"
+    quiet.mkdir()
+    (tmp_path / "plans.jsonl").rename(quiet / "plans.jsonl")
+    answers = [row("screens", "scout-320", 8, i, False, vlm_s=s) for i, s in enumerate((1, 2, 9))]
+    (quiet / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in answers))
+    into = ["--tex", str(tmp_path / "n.tex"), "--into", str(page)]
+    report.main([str(tmp_path), "--timed", str(quiet), *into])
+    out, tex = capsys.readouterr().out, (tmp_path / "n.tex").read_text()
+    assert "| MOTUS | 2.4 |" in out and "| screens | scout-320 | 8 | 2.00 |" in out
+    assert r"n@first/long/scout-320\endcsname{2.4}" in tex
+    assert r"n@answer/screens/scout-320/8\endcsname{2.0}" in tex
+    assert r"n@acc/screens/scout-320/8\endcsname{66.7}" in tex  # not from the timed answers
+    written = page.read_text()
+    assert written.endswith("| MOTUS | 2.4 |\n\n<!-- times:end -->\nrest\n")
+    assert "old" not in written and "| MOTUS | 66.7 |" in written
 
 
 def test_names_from_files_do_not_reach_latex_as_commands() -> None:
@@ -293,7 +308,7 @@ def test_runs_with_speech_are_kept_apart(
     assert readme.read_text().count("| MOTUS | 66.7 |") == 2  # now the other model's place, too
     assert "| MOTUS | 66.7 |" in short.read_text() and "Even" not in short.read_text()
     short.write_text("<!-- results:start scuot -->\n<!-- results:end -->\n")
-    with pytest.raises(SystemExit, match="unknown methods: scuot"):
+    with pytest.raises(SystemExit, match=r"short.md: unknown methods: scuot"):
         report.main([str(tmp_path), "--into", str(short)])
     readme.write_text("# nowhere\n")
     with pytest.raises(SystemExit, match="no place"):
