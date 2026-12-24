@@ -72,6 +72,8 @@ class Desktop:
 
     def __init__(self) -> None:
         self.running: list[subprocess.Popen[bytes]] = []
+
+    def begin(self) -> None:
         for command in (["pipewire"], ["wireplumber"]):
             self.start(command)
             time.sleep(0.6)
@@ -341,10 +343,9 @@ class Browser:
 class Person:
     """What someone does at that desktop. Every step takes a few seconds."""
 
-    def __init__(self, plan: dict[str, Any], folder: Path) -> None:
-        self.plan, self.folder = plan, folder
+    def __init__(self, plan: dict[str, Any], folder: Path, desk: Desktop) -> None:
+        self.plan, self.folder, self.desk = plan, folder, desk
         self.rng = random.Random(plan["name"] + "/person")
-        self.desk = Desktop()
         self.browser = Browser(self.desk, folder / "home")
         self.main = self.desk.until(self.desk.windows, 20, "the browser's window")
         for number in self.main:
@@ -564,14 +565,13 @@ def main() -> None:
                 "{broken}", f"localhost:{broken.server_port}"
             )
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
-    person: Person | None = None
+    desk = Desktop()
     try:
-        person = Person(plan, folder)
-        log = person.work()
+        desk.begin()
+        log = Person(plan, folder, desk).work()
         (folder / "log.json").write_text(json.dumps(log, indent=1) + "\n")
     finally:
-        if person is not None:
-            person.desk.close()
+        desk.close()
 
 
 if __name__ == "__main__":
