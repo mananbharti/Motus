@@ -77,7 +77,7 @@ def test_a_question_offers_things_of_the_same_sort() -> None:
 
 # a recording as GNOME writes them: a frame only when something changes, one keyframe
 
-PAGE, TOP, FULL = "page", "top", "full"
+PAGE, TOP, FULL, OVER = "page", "top", "full", "over"
 SHOWN = ((0.0, PAGE), (5.0, TOP), (5.3, TOP), (5.6, FULL), (6.6, FULL), (8.0, PAGE), (9.0, PAGE))
 
 
@@ -90,8 +90,10 @@ def picture(what: str) -> np.ndarray[Any, Any]:
     else:  # a page of which the top comes first
         out[:20] = (20, 40, 120)
         out[4:16][words[4:16]] = 250
-        if what == FULL:
+        if what != TOP:
             out[40:175, 20:200][words[40:175, 20:200]] = (10, 60, 10)
+        if what == OVER:  # with a preview in front that hides much of it
+            out[60:150, 30:190] = 230
     return out
 
 
@@ -125,6 +127,20 @@ def test_an_event_is_in_view_from_the_first_whole_picture_of_it(
     assert e["label"] == "Harp"
     with pytest.raises(ValueError, match=r"a\.webm: nothing to be seen of Harp"):
         in_view(path, [LOG | {"began": 8.3, "shown": 8.4, "closed": 8.9}])
+
+
+def test_a_preview_in_front_does_not_end_an_event(tmp_path: Path) -> None:
+    shown = (*SHOWN[:5], (6.8, OVER), (7.4, FULL), (7.6, OVER), *SHOWN[5:])
+    path = film(tmp_path / "a.webm", shown)
+    ((e),) = in_view(path, [LOG])
+    assert (e["t0"], e["t1"]) == pytest.approx((5.6, 8.0), abs=0.001)
+
+
+def test_a_picture_behind_the_log_does_not_make_an_empty_page_the_event(tmp_path: Path) -> None:
+    path = film(tmp_path / "a.webm")
+    early = LOG | {"began": 3.9, "shown": 4.2, "closed": 6.5}  # in its middle only the top is there
+    ((e),) = in_view(path, [early])
+    assert (e["t0"], e["t1"]) == pytest.approx((5.6, 8.0), abs=0.001)
 
 
 def test_filming_is_tried_again_and_only_what_is_missing(

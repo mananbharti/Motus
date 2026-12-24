@@ -273,3 +273,11 @@ writes only one, and then the times no longer fitted the pictures. They now come
 list. The tool itself would show such frames without times. Another thing is as in the tool and
 stays: it wants a picture a second, counted by the rate the file states. GNOME's VP8 files state 30
 frames a second and have 7 to 11, so from those it gets one picture in 3 to 5 seconds.
+
+**The test recordings**, filmed the same evening. One was filmed again, because the content of a
+window came so late that it wasn't found in the picture. Three were cut off when the filming was
+started again with a correction, and filmed anew from the start. Looking at a picture of all 216
+events, and at the log, showed two faults of the program that finds the first and the last frame of
+each: a preview that Wikipedia opens under the pointer ended one event seven seconds early, and
+where the picture was a second behind the log two events began with an empty page. That is put right,
+and four of the 252 events of both splits moved. No method had seen a test recording by then.

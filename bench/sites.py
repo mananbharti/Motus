@@ -479,16 +479,15 @@ def in_view(path: Path, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Add ``t0`` and ``t1``: from the first frame that shows the event as its middle does to the
     first one after it that doesn't. Compared are the parts of the picture where the event has put
     something, and four of five have to be there: the top of a page that is still loading, or an
-    empty window, is not the event yet."""
+    empty window, is not the event yet. It is there at least until it was closed: an article that
+    opens a preview under the pointer hasn't gone."""
     times, frames = small(path, [(e["began"] - 1, e["closed"] + 3) for e in events])
-    out = []
-    for e in events:
 
-        def at(t: float) -> int:
-            return max(int(np.searchsorted(times, t, side="right")) - 1, 0)
+    def at(t: float) -> int:
+        return max(int(np.searchsorted(times, t, side="right")) - 1, 0)
 
-        middle, before = at((e["shown"] + e["closed"]) / 2), at(e["began"] - 0.3)
-        there, gone = frames[middle], frames[before]
+    def as_in(middle: int, e: dict[str, Any]) -> tuple[float, float]:
+        there, gone = frames[middle], frames[at(e["began"] - 0.3)]
         changed = np.abs(there - gone) > 12
         ground = np.median(there[changed]) if changed.any() else 0
         drawn = changed & (np.abs(there - ground) > 12)
@@ -502,22 +501,29 @@ def in_view(path: Path, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if len(parts) < 4:
             raise ValueError(f"{path.name}: nothing to be seen of {e['label']}")
 
-        def shows(i: int, there: Any = there, parts: Any = parts) -> bool:
+        def shows(i: int) -> bool:
             if i not in frames:
                 return False
             off = np.abs(frames[i] - there)
-            return sum(off[tile][mask].mean() < half for tile, mask, half in parts) >= 0.8 * len(
-                parts
-            )
+            here = sum(off[tile][mask].mean() < half for tile, mask, half in parts)
+            return here >= 0.8 * len(parts)
 
-        first = last = middle
+        first, last = middle, max(middle, at(e["closed"]))
         while shows(first - 1):
             first -= 1
         while shows(last + 1):
             last += 1
         t1 = times[last + 1] if last + 1 < len(times) else e["closed"]
-        seen = {"t0": float(times[first]) - HAIR, "t1": float(t1) - HAIR}
-        out.append(e | {name: round(t, 4) for name, t in seen.items()})
+        return float(times[first]), float(t1)
+
+    out = []
+    for e in events:
+        # On a busy machine the picture is behind the log, and the page can still be empty where
+        # the log has the middle of it. How far behind is seen when it is closed.
+        middle = (e["shown"] + e["closed"]) / 2
+        _, end = as_in(at(middle), e)
+        t0, t1 = as_in(at(middle + end - e["closed"]), e)
+        out.append(e | {"t0": round(t0 - HAIR, 4), "t1": round(max(t1, end) - HAIR, 4)})
     return out
 
 
