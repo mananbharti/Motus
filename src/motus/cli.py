@@ -208,7 +208,7 @@ def _overview(args: argparse.Namespace) -> dict[str, object]:
 
 WHISPER_HELP = (
     "speech recognition for videos without subtitles: a Whisper model name (base, small, ...), "
-    "a folder holding one, or 'none' (needs the asr extra; default: base)"
+    "the path of a folder holding one (./mine), or 'none' (needs the asr extra; default: base)"
 )
 
 
