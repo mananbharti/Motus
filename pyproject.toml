@@ -53,6 +53,7 @@ motus-mcp = "motus.server:main"
 
 [dependency-groups]
 dev = [
+    "hatchling>=1.25",
     "pytest>=8.3",
     "ruff>=0.8",
     "mypy>=1.13",

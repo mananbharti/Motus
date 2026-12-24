@@ -23,29 +23,30 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
+          enable-cache: false # nothing that another run has left goes into a release
       - name: The tag names the version
         run: test "$GITHUB_REF_NAME" = "v$(uv version --short)"
       - name: Tests
-        run: uv sync --extra bench && uv run pytest -q
-      - name: Build
-        run: uv build
-      - name: The package works on its own
-        run: |
-          uv run --isolated --no-project --with dist/*.whl motus --version
-          uv run --isolated --no-project --with dist/*.whl motus-mcp --version
-      - uses: actions/upload-artifact@v7
+        run: uv sync --locked --extra bench && uv run --locked --extra bench pytest -q
+      - name: Build # with the hatchling that uv.lock names, not the newest
+        run: uv build --no-build-isolation
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/
+      - name: The package works on its own # after the upload: this runs the newest of everything
+        run: |
+          uv run --isolated --no-project --with dist/*.whl motus --version
+          uv run --isolated --no-project --with dist/*.whl motus-mcp --version
 
   pypi:
     needs: build
@@ -56,11 +57,11 @@ jobs:
     permissions:
       id-token: write # PyPI asks GitHub who is calling
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist/
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
 
   github:
     needs: pypi
@@ -68,10 +69,10 @@ jobs:
     permissions:
       contents: write # to create the release
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist/
@@ -97,10 +98,10 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           registry-url: https://registry.npmjs.org
