@@ -5,6 +5,7 @@ from __future__ import annotations
 import colorsys
 import shutil
 from collections.abc import Callable
+from fractions import Fraction
 from pathlib import Path
 
 import av
@@ -189,14 +190,36 @@ def test_a_video_does_not_last_longer_than_a_day(
             look(video)
 
 
-def test_showinfo_times_are_exact() -> None:
-    log = (
-        "[Parsed_showinfo_1 @ 0x55] config in time_base: 1/30000, frame_rate: 30000/1001\n"
-        "[Parsed_showinfo_1 @ 0x55] n:   0 pts:      0 pts_time:0       duration:   1001\n"
-        "[Parsed_showinfo_1 @ 0x55] n:   1 pts:  370370 pts_time:12.3457 duration:   1001\n"
-    )
-    assert ex._times(log) == [0.0, 370370 / 30000]
-    assert ex._times("no such line") == []
+def test_times_of_written_pictures_are_exact() -> None:
+    assert ex._times("0 1/30000\n370370 1/30000\n") == [0.0, 370370 / 30000]
+    assert ex._times("") == []
+
+
+@needs_ffmpeg
+def test_crv_pictures_have_their_own_times(tmp_path: Path) -> None:
+    """Of two pictures chosen at almost the same moment ffmpeg writes one: here the one that
+    was due and the cut right after it, in a recording that has no steady rate."""
+    path, out = tmp_path / "uneven.mp4", tmp_path / "out"
+    out.mkdir()
+    uneven = np.random.default_rng(0).uniform(0, 0.08, 21)
+    at = [round(i / 5 + float(x), 4) for i, x in enumerate(uneven)]
+    at = [0.0, *at[1:10], 2.15, 2.1667, 2.1834, *at[11:]]
+    shades = [20 + 6 * i for i in range(11)] + [240 - 6 * i for i in range(12)]
+    with av.open(str(path), "w") as c:
+        stream = c.add_stream("libx264", rate=5)
+        stream.width, stream.height, stream.pix_fmt = 320, 180, "yuv420p"
+        stream.codec_context.time_base = Fraction(1, 10000)
+        for t, shade in zip(at, shades, strict=True):
+            grey = np.full((180, 320, 3), shade, np.uint8)
+            frame = av.VideoFrame.from_ndarray(grey, format="rgb24")
+            frame.pts, frame.time_base = round(t * 10000), Fraction(1, 10000)
+            c.mux(stream.encode(frame))
+        c.mux(stream.encode(None))
+    files, times = ex.crv_candidates(path, out)
+    assert len(files) == len(times) and {2.15, 2.1667} & set(times)
+    for f, t in zip(files, times, strict=True):
+        with Image.open(f) as im:
+            assert np.asarray(im).mean() == pytest.approx(shades[at.index(t)], abs=4)
 
 
 @needs_ffmpeg

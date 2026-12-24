@@ -129,6 +129,7 @@ videos (1 to 2 minutes), 6 medium ones (5 to 14) and 4 long ones (33 to 42).
 |---|---|---:|---|
 | Screens | **synthetic** screen recordings of 2 to 16 minutes with brief events, drawn by `screens.py` | 288 | free to use |
 | Talks | **synthetic** talks through numbered pages, where only the voice says what each is about, by `talks.py` | 96 | free to use |
+| Sites | real websites, filmed by the desktop's own recorder while **a script** uses them, by `sites.py` | 216 | the pages belong to others: film your own |
 | [Video-MME](https://github.com/MME-Benchmarks/Video-MME) | ordinary videos, from under a minute to an hour | 711 | academic research only, not to be passed on |
 | [EgoSchema](https://github.com/egoschema/EgoSchema) | three-minute first-person clips | 400 | names no licence |
 
@@ -166,6 +167,7 @@ uv sync --extra bench
 uv run python -m bench.data fetch                      # about 52 GB
 uv run python -m bench.screens --split test            # draws the screen recordings
 uv run python -m bench.talks --split test              # and the talks (needs espeak-ng)
+uv run python -m bench.sites --split test              # films websites (GNOME, Chromium, 2 hours)
 uv run python -m bench.costs --backend qwen3vl-2b      # measures the model's tokens per image
 uv run python -m bench.prep --task screens --split test
 uv run python -m bench.run --task screens --split test --backend qwen3vl-2b --untimed \
@@ -199,6 +201,7 @@ letters that would give away their right answers.
 | `methods.py`, `external.py`, `native.py` | the methods, the two published tools, and two inner loops in C |
 | `speech.py`, `prompt.py`, `vlm.py` | speech within the budget, the prompt, and local models through llama.cpp |
 | `screens.py`, `talks.py` | the two synthetic sets |
+| `sites.py`, `desk.py` | the recordings of real websites: what opens when, and the desktop it happens on |
 | `tasks.py`, `splits/`, `data/` | questions, splits, and fetching from pinned sources |
 | `score.py`, `report.py` | statistics, and the answers to the protocol's questions |
 | `missed.py`, `smeared.py`, `moments.py`, `moments_score.py` | where and why MOTUS misses, and what a better choice could gain |

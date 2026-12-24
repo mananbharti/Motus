@@ -371,7 +371,11 @@ disable-lock-screen=true
 enable-hot-corners=false
 [org/gnome/shell]
 welcome-dialog-last-shown-version='99.0'
-"""
+[org/gnome/system/wsdd]
+display-mode='disabled'
+[org/gnome/system/dns-sd]
+display-local='disabled'
+"""  # the last two: Files is not to look for devices in the network
 NO_DEVICES = (
     "wireplumber.profiles = { main = { hardware.audio = disabled,"
     " hardware.bluetooth = disabled, hardware.video-capture = disabled } }\n"
@@ -441,11 +445,13 @@ def film(spec: Spec, videos: Path) -> dict[str, Any]:
 
 
 TILE = 10  # pixels of a frame made 160 by 90
+HAIR = 0.0005  # s; an event begins this much before its first frame, and frames are never so close
 
 
 def small(path: Path, spans: list[tuple[float, float]]) -> tuple[Any, Any]:
-    """The times of all frames of a recording, and those within ``spans`` small and grey, each
-    span's with the one before it: the recorder writes none while nothing changes."""
+    """The times of all frames of a recording, counted from its start, and the frames within
+    ``spans``, small and grey, each span's with the one before it: the recorder writes none while
+    nothing changes."""
 
     def grey(frame: av.VideoFrame) -> Any:
         return frame.reformat(width=160, height=90, format="gray").to_ndarray().astype(np.int16)
@@ -454,12 +460,13 @@ def small(path: Path, spans: list[tuple[float, float]]) -> tuple[Any, Any]:
     frames: dict[int, Any] = {}
     last = None
     with av.open(str(path)) as c:
+        origin = (c.start_time or 0) / av.time_base
         stream = c.streams.video[0]
         stream.codec_context.thread_type = "AUTO"
         for frame in c.decode(stream):
             if frame.pts is None or frame.time_base is None:
                 continue
-            times.append(float(frame.pts * frame.time_base))
+            times.append(float(frame.pts * frame.time_base) - origin)
             if any(a <= times[-1] <= b for a, b in spans):
                 if last is not None and len(times) - 2 not in frames:
                     frames[len(times) - 2] = grey(last)
@@ -509,7 +516,8 @@ def in_view(path: Path, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         while shows(last + 1):
             last += 1
         t1 = times[last + 1] if last + 1 < len(times) else e["closed"]
-        out.append(e | {"t0": round(float(times[first]), 3), "t1": round(float(t1), 3)})
+        seen = {"t0": float(times[first]) - HAIR, "t1": float(t1) - HAIR}
+        out.append(e | {name: round(t, 4) for name, t in seen.items()})
     return out
 
 
@@ -534,8 +542,15 @@ def make(spec: Spec, folder: Path) -> dict[str, Any]:
         raise RuntimeError(f"{spec.name}: not everything happened")
     if wrong := [f"{e['label']}: {e['title']}" for e in happened["events"] if not as_asked(e)]:
         raise RuntimeError(f"{spec.name}: something else opened: {', '.join(wrong)}")
-    events = in_view(folder / "videos" / spec.file, happened["events"])
-    events = [e | {"seconds": lengths[e["label"]]} for e in events]
+    events = [e | {"seconds": lengths[e["label"]]} for e in happened["events"]]
+    return describe(spec, folder, events, happened["trouble"])
+
+
+def describe(
+    spec: Spec, folder: Path, events: list[dict[str, Any]], trouble: list[str]
+) -> dict[str, Any]:
+    """What is written down about a recording once its events are found in it."""
+    events = in_view(folder / "videos" / spec.file, events)
     return {
         "video": spec.name,
         "file": spec.file,
@@ -545,7 +560,7 @@ def make(spec: Spec, folder: Path) -> dict[str, Any]:
         "fps": 30,
         "questions": questions(spec, events),
         "events": events,
-        "trouble": happened["trouble"],
+        "trouble": trouble,
     }
 
 

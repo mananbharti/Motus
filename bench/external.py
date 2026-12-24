@@ -361,14 +361,12 @@ def novel_frames(signatures: Iterator[Signature]) -> list[int]:
     return keep
 
 
-def _times(log: str) -> list[float]:
-    """Frame times from ffmpeg's showinfo lines: integer timestamps times the stream's time base
-    (the seconds it prints are rounded, and a cut's time must not fall before the cut)."""
-    base = re.search(r"config in time_base: (\d+)/(\d+)", log)
-    if base is None:
-        return []
-    num, den = int(base[1]), int(base[2])
-    return [max(0.0, int(m) * num / den) for m in re.findall(r"\bpts:\s*(-?\d+)\s", log)]
+def _times(written: str) -> list[float]:
+    """The times of the pictures ffmpeg wrote, from its own list of them: integer timestamps times
+    the stream's time base (the seconds it prints are rounded, and a cut's time must not fall
+    before the cut)."""
+    listed = re.findall(r"^(-?\d+) (\d+)/(\d+)$", written, re.MULTILINE)
+    return [max(0.0, int(pts) * int(num) / int(den)) for pts, num, den in listed]
 
 
 def lossless_copy(path: Path, out: Path) -> None:
@@ -393,16 +391,21 @@ def lossless_copy(path: Path, out: Path) -> None:
 def crv_candidates(path: Path, out: Path) -> tuple[list[Path], list[float]]:
     """Run the tool's extraction command, leaving JPEGs in ``out``; the files and their times.
 
+    Of two pictures chosen at almost the same moment ffmpeg writes one. The tool then does without
+    times. Here ffmpeg also lists what it wrote, so every picture has its own.
+
     Some builds of ffmpeg have no decoder for some codecs (Fedora's has none for HEVC). That is
     no fault of the tool's, so it is then given a lossless copy of the video."""
     with open_media(path) as c:
         rate = c.streams.video[0].average_rate
     every = max(1, round(float(rate or 25.0) * FLOOR_S))
     chain = f"select='gt(scene,{SCENE})+not(mod(n,{every}))',showinfo,scale={WIDTH}:-1"
+    listed = out / "written.txt"
 
     def run(source: Path) -> str:
         cmd = ["ffmpeg", "-i", str(source), "-vf", chain, "-fps_mode", "vfr"]
         cmd += ["-frames:v", str(MOST_CANDIDATES)]
+        cmd += ["-stats_enc_pre:v", str(listed), "-stats_enc_pre_fmt:v", "{ptsi} {tbi}"]
         cmd += [str(out / "raw_%05d.jpg"), "-hide_banner", "-loglevel", "info"]
         return subprocess.run(
             cmd,
@@ -421,7 +424,7 @@ def crv_candidates(path: Path, out: Path) -> tuple[list[Path], list[float]]:
             lossless_copy(path, copy)
             said = run(copy)
     files = sorted(out.glob("raw_*.jpg"))
-    times = _times(said)
+    times = _times(listed.read_text() if listed.is_file() else "")
     if not files or len(files) != len(times):
         tail = "\n".join(said.strip().splitlines()[-4:])
         raise RuntimeError(f"ffmpeg wrote {len(files)} frames with {len(times)} times:\n{tail}")

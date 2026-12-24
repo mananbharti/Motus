@@ -20,6 +20,7 @@ from bench import sites
 from bench.screens import EVENT_S, hits
 from bench.sites import FORMATS, KINDS, MINUTES, POOLS, Spec, in_view, plan, questions, specs
 from bench.tasks import load
+from motus.packets import read_tier0
 
 
 def test_the_set_is_dealt_out_evenly_and_the_splits_share_no_seed() -> None:
@@ -94,7 +95,7 @@ def picture(what: str) -> np.ndarray[Any, Any]:
     return out
 
 
-def film(path: Path, shown: tuple[tuple[float, str], ...] = SHOWN) -> Path:
+def film(path: Path, shown: tuple[tuple[float, str], ...] = SHOWN, late: float = 0) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     with av.open(str(path), "w") as c:
         stream = c.add_stream("libvpx", rate=30, options={"g": "9999", "crf": "4", "b": "4M"})
@@ -102,7 +103,7 @@ def film(path: Path, shown: tuple[tuple[float, str], ...] = SHOWN) -> Path:
         stream.codec_context.time_base = Fraction(1, 1000)
         for t, what in shown:
             frame = av.VideoFrame.from_ndarray(picture(what), format="rgb24")
-            frame.pts, frame.time_base = round(t * 1000), Fraction(1, 1000)
+            frame.pts, frame.time_base = round((t + late) * 1000), Fraction(1, 1000)
             c.mux(stream.encode(frame))
         c.mux(stream.encode(None))
     return path
@@ -112,10 +113,15 @@ LOG = {"began": 4.9, "shown": 5.5, "closed": 7.9, "label": "Harp", "pool": "inst
 LOG |= {"title": "Harp - Wikipedia", "said": ""}
 
 
-def test_an_event_is_in_view_from_the_first_whole_picture_of_it(tmp_path: Path) -> None:
-    path = film(tmp_path / "a.webm")
+@pytest.mark.parametrize("late", [0, 0.019])  # the first frame of some recordings isn't at zero
+def test_an_event_is_in_view_from_the_first_whole_picture_of_it(
+    tmp_path: Path, late: float
+) -> None:
+    path = film(tmp_path / "a.webm", late=late)
     ((e),) = in_view(path, [LOG])
-    assert (e["t0"], e["t1"]) == (5.6, 8.0)  # not from 5.0, when only its top is there
+    times = [float(t) for t in read_tier0(path, audio=False).video.t]  # as the methods see them
+    there = [t for t in times if e["t0"] <= t < e["t1"]]
+    assert there == pytest.approx([5.6, 6.6])  # not from 5.0, when only its top is there
     assert e["label"] == "Harp"
     with pytest.raises(ValueError, match=r"a\.webm: nothing to be seen of Harp"):
         in_view(path, [LOG | {"began": 8.3, "shown": 8.4, "closed": 8.9}])
@@ -153,7 +159,8 @@ def test_filming_is_tried_again_and_only_what_is_missing(
     assert [q.qid for q in got.questions] == ["dev-x-map-02-0", "dev-x-reading-02-0"]
     q = got.questions[1]
     assert (q.meta["kind"], q.meta["codec"], q.meta["seconds"]) == ("reading", "vp8", "2")
-    assert (float(q.meta["t0"]), float(q.meta["t1"])) == (5.6, 8.0)
+    t0, t1 = float(q.meta["t0"]), float(q.meta["t1"])
+    assert t0 < 5.6 < t1 < 8.0 and t1 - t0 == pytest.approx(2.4)
     row = {"task": "sites", "budget": 8, "method": "a", "frames": [[7, 320]], "meta": q.meta}
     assert hits([row]).splitlines()[2] == "| 8 | a | 100 | 100 |"
 
