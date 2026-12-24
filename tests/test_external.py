@@ -14,7 +14,8 @@ from PIL import Image, ImageDraw
 
 from bench import external as ex
 from bench import native
-from bench.methods import ClaudeRealVideo, Keyframes, Request, Videoctx, differs
+from bench.methods import ClaudeRealVideo, Keyframes, Request, Videoctx, _duration, differs
+from motus.errors import MotusError
 from motus.frames import extract
 from tests import synth
 from tests.synth import BURST_S, CUTS_S
@@ -169,6 +170,23 @@ def test_duplicate_filter_has_three_ways_in() -> None:
     assert ex._changed_pct(before.coarse, after.coarse) < 8
     assert not ex._strong(before.medium, after.medium)
     assert _kept([slide, slide, caption, caption]) == [0, 2]  # new text that stays is new
+
+
+def test_a_picture_of_another_size_is_another_picture() -> None:
+    """A video may change its size on the way."""
+    a = np.zeros((90, 160), dtype=np.uint8)
+    assert not differs(a, a.copy()) and differs(a, np.zeros((180, 320), dtype=np.uint8))
+
+
+def test_a_video_does_not_last_longer_than_a_day(
+    clip: Clip, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    video = clip("h264_mp4")
+    seconds = _duration(video)
+    monkeypatch.setattr(ex, "LONGEST_S", seconds / 2)
+    for look in (_duration, ex.content_scores):
+        with pytest.raises(MotusError, match="more than a day"):
+            look(video)
 
 
 def test_showinfo_times_are_exact() -> None:

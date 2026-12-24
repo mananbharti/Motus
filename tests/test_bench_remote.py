@@ -21,6 +21,7 @@ class _Server(http.server.ThreadingHTTPServer):
     root: Path
     drops: list[int]  # for each large GET in turn: bytes to send before closing early
     ignore_range: bool
+    more: bytes  # sent after what was asked for
     gets: list[tuple[str, int | None]]  # (path, range start or None)
 
 
@@ -51,9 +52,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(status)
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
+        body += self.server.more if status == 206 else b""
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        with contextlib.suppress(ConnectionResetError):  # the client gave up on a cut body
+        # the client gave up on a cut body, or had enough
+        with contextlib.suppress(ConnectionResetError, BrokenPipeError):
             self.wfile.write(body if cut is None else body[:cut])
 
 
@@ -63,6 +66,7 @@ def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[_S
     monkeypatch.setattr(remote.time, "sleep", lambda s: None)
     srv = _Server(("127.0.0.1", 0), _Handler)
     srv.root, srv.drops, srv.ignore_range, srv.gets = tmp_path / "srv", [], False, []
+    srv.more = b""
     srv.root.mkdir()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield srv, f"http://127.0.0.1:{srv.server_address[1]}"
@@ -119,6 +123,58 @@ def test_corrupt_member_is_discarded(
     with pytest.raises(remote.IntegrityError):
         remote.extract_member(f"{base}/v.zip", m, dest)
     assert not dest.exists() and not list(tmp_path.glob("x.mp4.*"))  # next attempt starts clean
+
+
+@pytest.mark.parametrize("name", ["data/a.mp4", "data/b.mp4"])
+def test_no_more_is_taken_than_was_asked_for(
+    server: tuple[_Server, str], archive: dict[str, bytes], tmp_path: Path, name: str
+) -> None:
+    srv, base = server
+    m, dest = _members(f"{base}/v.zip")[name], tmp_path / "x.mp4"
+    srv.more = b"\0" * 5_000_000
+    assert remote.read_range(f"{base}/v.zip", 0, 4) == b"PK\3\4"
+    assert remote.extract_member(f"{base}/v.zip", m, dest) == m.compress_size
+    assert dest.read_bytes() == archive[name]
+
+
+def test_a_member_that_unpacks_to_more_than_it_says(
+    server: tuple[_Server, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    srv, base = server
+    with zipfile.ZipFile(srv.root / "v.zip", "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("a.mp4", bytes(40 << 20))
+    m = replace(_members(f"{base}/v.zip")["a.mp4"], file_size=1000)
+    written: list[int] = []
+    crc32 = remote.zlib.crc32
+    monkeypatch.setattr(
+        remote.zlib, "crc32", lambda data, crc=0: written.append(len(data)) or crc32(data, crc)
+    )
+    with pytest.raises(remote.IntegrityError):
+        remote.extract_member(f"{base}/v.zip", m, tmp_path / "a.mp4")
+    assert sum(written) <= 2 * remote.CHUNK
+    assert not list(tmp_path.glob("a.mp4*"))
+
+
+def test_a_member_is_the_one_we_know(
+    server: tuple[_Server, str], archive: dict[str, bytes], tmp_path: Path
+) -> None:
+    _, base = server
+    m, dest = _members(f"{base}/v.zip")["data/a.mp4"], tmp_path / "x.mp4"
+    with pytest.raises(remote.IntegrityError, match="sha256"):
+        remote.extract_member(f"{base}/v.zip", m, dest, sha256="0" * 64)
+    assert not list(tmp_path.glob("x.mp4*"))
+    digest = hashlib.sha256(archive[m.name]).hexdigest()
+    remote.extract_member(f"{base}/v.zip", m, dest, sha256=digest)
+    assert dest.read_bytes() == archive[m.name]
+
+
+def test_a_list_of_members_has_a_size(
+    server: tuple[_Server, str], archive: dict[str, bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, base = server
+    monkeypatch.setattr(remote.RangeFile, "MOST", 20)
+    with pytest.raises(remote.IntegrityError, match="list of members"):
+        remote.list_zip(f"{base}/v.zip")
 
 
 def test_server_ignoring_range_is_refused(

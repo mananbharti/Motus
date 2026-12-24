@@ -134,6 +134,14 @@ def test_times_are_medians_over_videos(tmp_path: Path, capsys: pytest.CaptureFix
     assert r"n@first/long/scout-320\endcsname{2.4}" in (tmp_path / "n.tex").read_text()
 
 
+def test_names_from_files_do_not_reach_latex_as_commands() -> None:
+    fine = {"2b/score/scout-320+context/screens/16": "70.8", "fate/web page/8/shown": "-3.1"}
+    assert "{$-$3.1}" in report.tex(fine) and "\\csname n@fate/web page/8/shown" in report.tex(fine)
+    for name in ("a}\\input{/etc/passwd", "a\\", "a%", "a\nb", "é", ""):
+        with pytest.raises(ValueError, match="not a name"):
+            report.tex({name: "1"})
+
+
 def test_curves_have_a_point_for_every_budget() -> None:
     got = report.curves(report.table(rows()), "screens", ["scout-320", "nobody"])
     assert got == {"scout-320": [(800.0, pytest.approx(2 / 3)), (1600.0, pytest.approx(2 / 3))]}
