@@ -33,7 +33,7 @@ import numpy.typing as npt
 
 from motus import errors
 from motus.audio import ChangePoint, insert_apart
-from motus.media import SUBTITLES, open_media
+from motus.media import SUBTITLES, codec, open_media
 
 F64 = npt.NDArray[np.float64]
 I64 = npt.NDArray[np.int64]
@@ -206,7 +206,7 @@ def _too_long(path: Path) -> errors.MotusError:
 def read_embedded(video: Path) -> Transcript | None:
     """The first text subtitle stream (English preferred), or None."""
     with open_media(video) as container:
-        streams = [s for s in container.streams.subtitles if s.codec_context.name in TEXT_CODECS]
+        streams = [s for s in container.streams.subtitles if codec(s) in TEXT_CODECS]
         if not streams:
             return None
         streams.sort(key=lambda s: 0 if (s.language or "").lower().startswith("en") else 1)
@@ -234,7 +234,7 @@ def read_embedded(video: Path) -> Transcript | None:
         for k, (start, dur, text) in enumerate(rows):
             end = start + dur if dur else rows[k + 1][0] if k + 1 < len(rows) else start + 2.0
             cues.append(Cue(start, end, text))
-        name = f"stream {stream.index} ({stream.codec_context.name})"
+        name = f"stream {stream.index} ({codec(stream)})"
         return Transcript(tuple(cues), "embedded", name, stream.language)
 
 

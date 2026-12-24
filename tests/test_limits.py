@@ -29,8 +29,10 @@ from motus.index import VideoIndex, delete_index, index_video, list_indices, vid
 from motus.packets import read_tier0
 from motus.scout import Scout
 from motus.transcript import Cue, Transcript, parse_subtitles, read_subtitle_file
+from tests import synth
 
 Clip = Callable[[str], Path]
+NEW = set() if av.library_versions["libavformat"] >= (63,) else {"webp_anim"}  # with FFmpeg 9
 SRT = "1\n00:00:01,000 --> {}\n{}\n"
 
 
@@ -102,7 +104,7 @@ def _joined(made: list[Any], stream: Any) -> av.Packet:
 
 def test_formats_hold_their_pictures_themselves() -> None:
     names = media.FORMATS.split(",")
-    for name in names:
+    for name in set(names) - NEW:
         assert av.ContainerFormat(name, "r").is_input, name
     lists = {"concat", "concatf", "hls", "applehttp", "dash", "imf", "image2", "image2pipe"}
     assert not lists & set(names) and not {"sdp", "rtsp", "lavfi", "tty", "bluray"} & set(names)
@@ -121,6 +123,51 @@ def test_a_list_of_other_files_is_not_a_video(text: str, clip: Clip, tmp_path: P
     trap.write_text(text)
     with refused("unreadable_media"):
         index_video(trap, cache=tmp_path / "cache")
+
+
+@pytest.mark.parametrize(("names", "kind"), [(media.PICTURES, "video"), (media.SOUNDS, "audio")])
+def test_the_decoders_are_there(names: str, kind: str) -> None:
+    for name in set(names.split(",")) - NEW:
+        assert av.Codec(name, "r").type == kind, name
+
+
+def test_a_decoder_that_is_not_on_the_list(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    old = pictures(tmp_path / "old.avi", "asv1", list(range(5)))
+    with refused("unsupported_codec", "pictures in asv1"):
+        index_video(old, cache=tmp_path / "cache")
+    monkeypatch.setattr(media, "check_codec", lambda *_: None)  # FFmpeg has the list as well
+    assert read_tier0(old).video.n == 5
+    with refused("unreadable_media"):
+        extract(old, [(1.0, 64)])
+
+
+@pytest.mark.parametrize("what", ["V_MPEG4/ISO/AVC", "A_AAC", "S_TEXT/UTF8"])
+def test_a_stream_that_nobody_can_decode(what: str, tmp_path: Path) -> None:
+    video, said = synth.encode(tmp_path / "v.mkv", synth.X264), tmp_path / "said.srt"
+    said.write_text(SRT.format("00:00:02,000", "hello there"))
+    with (
+        av.open(str(video)) as a,
+        av.open(str(said)) as b,
+        av.open(str(tmp_path / "all.mkv"), "w") as out,
+    ):
+        to = {s: out.add_stream_from_template(s) for c in (b, a) for s in c.streams}
+        for p in (*b.demux(), *a.demux()):
+            if p.size:
+                p.stream = to[p.stream]
+                out.mux(p)
+    data = (tmp_path / "all.mkv").read_bytes()
+    assert what.encode() in data
+    video.write_bytes(data.replace(what.encode(), what.encode()[:-3] + b"XYZ"))
+    if what.startswith("V"):
+        with refused("unsupported_codec", "unknown to FFmpeg"):
+            index_video(video, cache=tmp_path / "cache")
+        return
+    ix = index_video(video, cache=tmp_path / "cache")
+    assert (ix.transcript is None) == what.startswith("S")
+    assert (ix.meta["audio"] is None) == what.startswith("A")
+    assert any("audio skipped" in n for n in ix.meta["notes"]) == what.startswith("A")
+    assert len(ix.frame_files(ix.allocate(4, scout=Scout()).frames)) == 4
+    assert (read_tier0(video).audio is None) == what.startswith("A")
 
 
 def test_pictures_are_not_larger_than_any_level_allows(
@@ -284,9 +331,11 @@ def test_the_language_is_a_language(given: str, kept: str | None) -> None:
 # ---------------------------------------------------------------- one index, several files
 
 
-@pytest.fixture
-def two(clip: Clip, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
-    """A video and a copy that differs where the id does not look, an hour younger."""
+@pytest.fixture(params=[3600, 0])
+def two(
+    clip: Clip, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> tuple[Path, Path]:
+    """A video and a copy that differs where the id does not look, an hour younger or as old."""
     for name in ("HEAD", "TAIL", "SAMPLE"):
         monkeypatch.setattr(index, name, 64)
     a, b = tmp_path / "a.mp4", tmp_path / "b.mp4"
@@ -296,7 +345,7 @@ def two(clip: Clip, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Pa
     b.write_bytes(data)
     if video_id(a) != video_id(b):
         pytest.skip("the sampled places have moved")
-    os.utime(b, (a.stat().st_atime, a.stat().st_mtime + 3600))
+    os.utime(b, (a.stat().st_atime, a.stat().st_mtime + request.param))
     return a, b
 
 
@@ -322,6 +371,20 @@ def test_an_equal_copy_shares_the_index(two: tuple[Path, Path], tmp_path: Path) 
     assert second.transcript is None  # what lies beside a says nothing about b
     assert second.frame_files(second.allocate(4).frames) == kept
     assert index_video(a, cache=tmp_path / "cache").transcript is not None
+
+
+@pytest.mark.parametrize("name", ["index.json", "signals.npz"])
+@pytest.mark.parametrize("left", [0, 1, 40])
+def test_an_index_that_was_cut_off_is_made_again(
+    name: str, left: int, clip: Clip, tmp_path: Path
+) -> None:
+    ix = index_video(clip("h264_mp4"), cache=tmp_path)
+    ix.allocate(4, scout=Scout())
+    whole = (ix.root / name).read_bytes()
+    for f in (ix.root / name, ix.root / "thumbs.npz"):  # as when the power fails
+        f.write_bytes(f.read_bytes()[:left])
+    assert index_video(clip("h264_mp4"), cache=tmp_path).allocate(4, scout=Scout()).frames
+    assert len((ix.root / name).read_bytes()) == pytest.approx(len(whole), abs=100)
 
 
 def test_a_video_that_changes_under_its_index(clip: Clip, tmp_path: Path) -> None:
@@ -385,6 +448,20 @@ def test_a_downloaded_video_goes_with_its_index(clip: Clip, tmp_path: Path) -> N
     index_video(mine, cache=root)
     [row] = list_indices(root)
     assert delete_index(row["video_id"], root) and mine.exists()
+
+
+@pytest.mark.parametrize("way", ["downloads/..", "downloads/0123456789abcdef/../..", "downloads/x"])
+def test_nothing_else_goes_with_an_index(way: str, clip: Clip, tmp_path: Path) -> None:
+    root = tmp_path / "films"  # with MOTUS_CACHE, a folder of the user's can be the cache
+    for folder in (root / "downloads" / "0123456789abcdef", root / "downloads" / "x"):
+        folder.mkdir(parents=True)
+        (folder / "notes.txt").write_text("keep")
+    video = root / way / "video.mp4"  # an agent can write a path in any way
+    shutil.copy(clip("h264_mp4"), video)
+    before = set(root.rglob("*"))
+    ix = index_video(video, cache=root)
+    assert ix.source == video and delete_index(ix.video_id, root)
+    assert set(root.rglob("*")) == before and video.exists()
 
 
 # ---------------------------------------------------------------- speech recognition

@@ -64,7 +64,9 @@ holds `whisper-base/`. Long videos are recognised an hour at a time.
 
 ## Limits
 
-Beyond these MOTUS gives an error message, or leaves out the rest and says so.
+MOTUS reads what phones, cameras, browsers and editors write. For other formats the error message says
+how to convert them. Beyond these limits it gives an error message, too, or leaves out the rest and
+says so.
 
 | | At most |
 |---|---|

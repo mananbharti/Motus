@@ -14,6 +14,7 @@ import argparse
 import functools
 import json
 import os
+import re
 import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
@@ -65,6 +66,7 @@ SEEN = 4 * MOST  # frames an agent can have from before
 PIXELS = MOST * 768 * 768  # of all pictures in one answer; at 1280 x 720, 163 of them
 PAGE = 40_000  # characters of transcript in one answer, about 10,000 tokens
 QUOTE = 1000  # characters of one moment in the results of a search
+_NAME = re.compile(r"[A-Za-z0-9][\w.-]*")  # of a Whisper model, never a path: "C:x" is one, too
 Model = Literal["claude", "claude-standard", "gpt", "gpt-4o", "gemini", "gemini-low"]
 P = ParamSpec("P")
 
@@ -110,7 +112,7 @@ def _resolve(path_or_url: str, cache: Path) -> Path:
 
 def _model(name: str) -> str:
     """A Whisper model that an agent may choose: by name, since a folder can be anybody's."""
-    if asr.is_path(name):
+    if asr.wanted(name) and not _NAME.fullmatch(name):
         why = "give the name of a Whisper model, such as base or small"
         raise errors.invalid_argument("whisper_model", why)
     return name

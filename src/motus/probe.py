@@ -7,7 +7,7 @@ from pathlib import Path
 
 from motus import errors
 from motus.codecs import Capabilities, static
-from motus.media import is_cover_art, open_media
+from motus.media import codec, is_cover_art, open_media
 
 
 @dataclass(frozen=True)
@@ -80,8 +80,8 @@ def probe(path: str | Path) -> MediaInfo:
             getattr(cc, "pix_fmt", None),
         )
         audio = None
-        if container.streams.audio:
-            a = container.streams.audio[0]
+        a = next(iter(container.streams.audio), None)
+        if a is not None and codec(a) is not None:  # else there is no use in it
             ac = a.codec_context
             audio = AudioInfo(
                 a.index,

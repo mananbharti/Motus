@@ -34,7 +34,7 @@ import numpy as np
 import numpy.typing as npt
 
 from motus import errors
-from motus.media import DECODE_SOUND, SOUND_S, decoded, open_media
+from motus.media import DECODE_SOUND, SOUND_S, check_codec, decoded, open_media
 
 F32 = npt.NDArray[np.float32]
 F64 = npt.NDArray[np.float64]
@@ -467,6 +467,7 @@ def read_audio(
         if not container.streams.audio:
             return None
         stream = container.streams.audio[0]
+        check_codec(stream, path)
         cc = stream.codec_context
         origin = container.start_time / 1e6 if container.start_time is not None else 0.0
         try:

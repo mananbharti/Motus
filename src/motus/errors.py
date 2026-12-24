@@ -37,6 +37,14 @@ def unreadable(path: str, why: str) -> MotusError:
     )
 
 
+def unsupported_codec(path: str, what: str) -> MotusError:
+    return MotusError(
+        "unsupported_codec",
+        f"{path}: {what}, which MOTUS does not decode",
+        "convert the file, for example: ffmpeg -i input -c:v libx264 -c:a aac output.mp4",
+    )
+
+
 def too_large(path: str, what: str) -> MotusError:
     return MotusError(
         "too_large",

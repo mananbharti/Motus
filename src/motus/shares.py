@@ -211,7 +211,7 @@ _MIDDLE = re.compile(
 )
 _CLOCK = re.compile(r"\b(?:(\d{1,2}):)?([0-5]?\d):([0-5]\d)\b(?!\s*(?:am|pm|a\.m|p\.m))", re.I)
 _SPOKEN = re.compile(
-    r"\b(?:at|after|around) (?:the )?(\d+)(?:st|nd|rd|th)? (second|minute)s?\b", re.I
+    r"\b(?:at|after|around) (?:the )?(\d{1,6})(?:st|nd|rd|th)? (second|minute)s?\b", re.I
 )
 
 

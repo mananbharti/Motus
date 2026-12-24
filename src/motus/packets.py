@@ -22,7 +22,7 @@ import numpy.typing as npt
 
 from motus import errors
 from motus.bitstream import FrameType, make_parser
-from motus.media import FRAMES, is_cover_art, open_media
+from motus.media import FRAMES, codec, is_cover_art, open_media
 
 F64 = npt.NDArray[np.float64]
 I64 = npt.NDArray[np.int64]
@@ -96,6 +96,8 @@ def read_tier0(path: str | Path, *, audio: bool = True, max_seconds: float | Non
         rate = vs.average_rate or vs.guessed_rate or vs.base_rate
         fps = float(rate) if rate else 0.0
         a_s = container.streams.audio[0] if audio and container.streams.audio else None
+        if a_s is not None and codec(a_s) is None:
+            a_s = None
         origin = container.start_time / 1e6 if container.start_time is not None else 0.0
         vtb = _rational(vs.time_base)
         vtb_s = float(vtb)

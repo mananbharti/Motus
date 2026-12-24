@@ -11,6 +11,7 @@ from motus.bitstream.common import (
     iter_length_prefixed,
     unescape,
 )
+from motus.bitstream.hevc import HevcParser
 from motus.bitstream.mpeg import parse_mpeg2, parse_mpeg4
 from motus.bitstream.vp9 import split_superframe
 from motus.packets import read_tier0
@@ -60,6 +61,16 @@ def test_h264_slice_type_from_handmade_nal() -> None:
     # NAL type 1, first_mb=0, slice_type=1 ('010') -> B
     assert parse(b"\x00\x00\x01\x41" + bytes([0b10100000])).ftype == FrameType.B
     assert parse(b"\x00\x00\x01\x09\xf0").ftype == FrameType.UNKNOWN  # no slice at all
+
+
+def test_hevc_keeps_no_more_parameter_sets_than_there_can_be() -> None:
+    parser = HevcParser(None)
+    for k in range(1000):
+        code = f"{k + 1:b}"  # Exp-Golomb: as many zeros before it as it has digits, less one
+        bits = "0" * (len(code) - 1) + code + "1" + "00" + "010"
+        nal = int(bits.ljust(40, "1"), 2).to_bytes(5, "big")
+        parser.parse(b"\x00\x00\x01\x44\x01" + nal)  # 34 << 1: a picture parameter set
+    assert parser.extra_bits == dict.fromkeys(range(64), 2)
 
 
 def test_mpeg_picture_headers() -> None:

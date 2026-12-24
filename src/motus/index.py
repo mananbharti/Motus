@@ -25,6 +25,8 @@ import re
 import shutil
 import tempfile
 import time
+import zipfile
+import zlib
 from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
@@ -56,6 +58,8 @@ SAMPLE = 64 << 10
 SAMPLES = 16
 CLOCK_S = 2.0  # file systems keep times to within this
 CHANGES = 8  # listed for each segment of the overview
+# what reading a file raises that was cut off, by a power failure for instance
+DAMAGED = (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile, zlib.error)
 _ID = re.compile(r"[0-9a-f]{16}")
 
 F64 = npt.NDArray[np.float64]
@@ -218,8 +222,8 @@ class VideoIndex:
             try:
                 with np.load(f) as z:
                     return Looks(z["t"], z["thumbs"], float(z["seconds"]))
-            except (OSError, ValueError, KeyError):
-                pass  # damaged: read them again
+            except DAMAGED:
+                pass  # read them again
         looks = read_looks(self._video(), self.t[self.key & ~self.hidden])
         private_folder(self.root)
         _save_arrays(f, t=looks.t, thumbs=looks.thumbs, seconds=np.array(looks.elapsed_s))
@@ -325,8 +329,8 @@ def _thumbnails(
         try:
             with np.load(f) as z:
                 have, thumbs, spent = z["frame"], z["thumbs"], float(z["seconds"])
-        except (OSError, ValueError, KeyError):
-            pass  # damaged: read them again
+        except DAMAGED:
+            pass  # read them again
     missing = np.setdiff1d(frames, have)
     if missing.size:
         start = time.perf_counter()
@@ -366,8 +370,8 @@ def _load(root: Path, video: str) -> VideoIndex | None:
             t, nov, sp = z["t"], z["novelty"], z["spatial"]
             key, hidden = z["key"], z["hidden"]
             size = z["bytes"] if "bytes" in z.files else None
-    except (OSError, ValueError, KeyError):
-        return None  # damaged or partial: rebuild
+    except DAMAGED:
+        return None  # make it anew
     tr = meta.get("transcript")
     transcript = Transcript.from_json(tr) if tr else None
     return VideoIndex(video, root, meta, t, nov, sp, key, hidden, transcript, size)
@@ -398,11 +402,14 @@ def _set_transcript(ix: VideoIndex, transcript: Transcript | None) -> None:
     ix.meta["semantic_shifts"] = _rows(shifts)
 
 
-def _is_copy(ix: VideoIndex, video: Path) -> bool:
-    """Whether ``video`` holds what the indexed file holds, which has to be there still, and as it
-    was. Their ids are equal, but of a large file that covers only parts."""
+def _covers(ix: VideoIndex, video: Path) -> bool:
+    """Whether ``ix`` is an index of what ``video`` holds now. Their ids are equal, but of a large
+    file that covers only parts, so a second file is compared with the indexed one. If that is no
+    longer there, it was moved here, which keeps its time."""
     source = ix.source
-    return source.is_file() and ix.describes(source) and filecmp.cmp(source, video, shallow=False)
+    if not source.is_file() or source.samefile(video):
+        return ix.describes(video)
+    return ix.describes(source) and filecmp.cmp(source, video, shallow=False)
 
 
 def _heard(ix: VideoIndex, model: str) -> bool:
@@ -457,7 +464,7 @@ def index_video(
     vid = video_id(p)
     root = cache_root(cache) / vid
     old = None if force else _load(root, vid)
-    if old is not None and not (old.describes(p) or _is_copy(old, p)):
+    if old is not None and not _covers(old, p):
         old = None
     if old is None and (root / "index.json").exists():
         shutil.rmtree(root, ignore_errors=True)  # the frames in it are of another file

@@ -43,9 +43,11 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    "av>=18.1",
+    # older ones have known holes; PyAV brings FFmpeg along
+    "av>=19.1; python_version >= '3.12'",
+    "av>=18.1.1; python_version < '3.12'", # the last for 3.11
     "numpy>=1.26",
-    "pillow>=10.0",
+    "pillow>=13.0",
     "mcp>=2.3,<3",
 ]
 

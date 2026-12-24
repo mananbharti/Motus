@@ -46,7 +46,7 @@ from av.sidedata.encparams import VideoEncParams
 
 from motus import errors
 from motus.bitstream import FrameType
-from motus.media import DECODE, decoders, is_cover_art, open_media
+from motus.media import DECODE, decoders, is_cover_art, open_media, size
 from motus.packets import VideoPackets, _rational, read_tier0
 
 F64 = npt.NDArray[np.float64]
@@ -297,8 +297,8 @@ def read_tier1(
     p = Path(path)
     t0 = time.perf_counter()
     with open_media(path) as container:
-        sizes = [s.codec_context.width * s.codec_context.height for s in container.streams.video]
-    workers = decoders(max(sizes, default=0), workers)
+        pixels = max((math.prod(size(s)) for s in container.streams.video), default=0)
+    workers = decoders(pixels, workers)
     if packets is None:
         packets = read_tier0(p, audio=False, max_seconds=max_seconds).video
     options = {"flags2": "+export_mvs", **DECODE}

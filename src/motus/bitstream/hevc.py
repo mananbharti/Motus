@@ -57,7 +57,8 @@ class HevcParser:
             pps_id = r.ue()
             r.ue()  # pps_seq_parameter_set_id
             r.skip(2)  # dependent_slice_segments_enabled_flag, output_flag_present_flag
-            self.extra_bits[pps_id] = r.u(3)
+            if pps_id < 64:  # there are no others, though a file can say so
+                self.extra_bits[pps_id] = r.u(3)
         except BitstreamError:
             pass
 

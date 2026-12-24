@@ -9,8 +9,10 @@ What changed for those who use MOTUS. Before 1.0, anything may still change.
   and clear in one case of four. On films and everyday clips it makes no difference.
   [The benchmark](bench/README.md) has all results, and where MOTUS loses.
 - Safer with videos, subtitles and addresses from people you don't know: only formats that hold their
-  own pictures are opened, and size, length and memory have [limits](docs/how-it-works.md#limits).
-  Updating is recommended. [SECURITY.md](SECURITY.md) says what MOTUS can reach.
+  own pictures are opened, only common decoders are used, and size, length and memory have
+  [limits](docs/how-it-works.md#limits). Updating is recommended. [SECURITY.md](SECURITY.md) says what
+  MOTUS can reach.
+- Needs PyAV 19.1 (18.1.1 on Python 3.11) and Pillow 13: older versions have known holes.
 - Fewer tokens for text, too: answers come without line breaks and indents, which had made a transcript
   half as long again.
 - Long transcripts come in parts: `get_transcript` gives `next_t0` when there is more.

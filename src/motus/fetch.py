@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -26,6 +27,7 @@ TIMEOUT_S = 1800
 MOST_BYTES = 10 << 30  # of one download, all its files together
 SPARE_BYTES = 1 << 30  # stays free on the disk
 VIDEOS = (".mp4", ".mkv", ".webm", ".mov")
+_NAME = re.compile(r"[0-9a-f]{16}")  # of a download's folder: a hash of its address
 
 
 def installed(program: str) -> str | None:
@@ -74,9 +76,11 @@ def fetch(url: str, cache: Path) -> Path:
 
 
 def forget(video: Path, cache: Path) -> None:
-    """Delete the download that ``video`` is, if it is one that MOTUS made."""
-    if video.parent.parent == cache / "downloads":
-        shutil.rmtree(video.parent, ignore_errors=True)
+    """Delete the download that ``video`` is, if it is one that MOTUS made. An agent named the
+    path, which can have ``..`` in it: what counts is where it leads."""
+    folder = video.parent.resolve()
+    if folder.parent == (cache / "downloads").resolve() and _NAME.fullmatch(folder.name):
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _video(folder: Path) -> Path | None:

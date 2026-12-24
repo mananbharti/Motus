@@ -145,6 +145,7 @@ def test_calm_keyframes_are_preferred_because_they_decode_alone() -> None:
         ("What did he do at 7:30 pm?", []),
         ("What was the final score?", []),
         ("Which team is first?", []),
+        (f"What is shown at {'9' * 5000} seconds?", []),  # more digits than Python reads
     ],
 )
 def test_places_named_in_a_question(question: str, want: list[tuple[float, float]]) -> None:

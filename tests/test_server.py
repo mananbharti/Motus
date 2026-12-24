@@ -355,7 +355,7 @@ def test_answers_have_a_size(server: Any, lesson: Path, monkeypatch: pytest.Monk
     assert len(body(call(server, "query_frames", files))["frames"]) == 4
 
 
-@pytest.mark.parametrize("model", ["/models/mine", "../base", "somebody/whisper"])
+@pytest.mark.parametrize("model", ["/models/mine", "../base", "somebody/whisper", "..", "C:base"])
 def test_an_agent_cannot_name_a_model_file(model: str, server: Any, lesson: Path) -> None:
     asked = {"path_or_url": str(lesson), "whisper_model": model}
     assert error_code(call(server, "index_video", asked)) == "invalid_argument"

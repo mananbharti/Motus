@@ -25,6 +25,7 @@ never exceeds the source.
 from __future__ import annotations
 
 import io
+import math
 import os
 from collections import deque
 from collections.abc import Callable, Iterator
@@ -37,7 +38,7 @@ import av
 from PIL import Image
 
 from motus import errors
-from motus.media import DECODE, check_packet, decoders, is_cover_art, open_media
+from motus.media import DECODE, check_packet, decoders, is_cover_art, open_media, size
 from motus.packets import _rational
 
 T = TypeVar("T")
@@ -261,8 +262,7 @@ def extract_each(
     if not requests:
         return []
     with open_media(p) as container:
-        sizes = [s.codec_context.width * s.codec_context.height for s in container.streams.video]
-    pixels = max(sizes, default=0)
+        pixels = max((math.prod(size(s)) for s in container.streams.video), default=0)
     workers = decoders(pixels, (workers + 1) // 2 if pixels > LARGE else workers)
     ordered = sorted((t, order, tier) for order, (t, tier) in enumerate(requests))
     jobs = [(order, t, tier) for t, order, tier in ordered]

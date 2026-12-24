@@ -14,14 +14,26 @@
 
 A video can come from anywhere, and so can its subtitles.
 
-- MOTUS decodes with the FFmpeg that PyAV brings along. Keep both up to date.
-- It opens only formats that hold their pictures themselves, not lists that name other files.
+- MOTUS decodes with the FFmpeg that PyAV brings along. Keep both up to date. For Python 3.11 there is
+  only an older one, so 3.12 or later is the better choice.
+- It opens only formats that hold their pictures themselves, not lists that name other files, and uses
+  a hundred of FFmpeg's 500 decoders: those for what phones, cameras, browsers and editors write.
 - Size, length and the memory for one file have [limits](docs/how-it-works.md#limits). A file beyond
   them gets an error message.
 - `yt-dlp` runs in a folder of its own, for at most 30 minutes and 10 GB.
 - What a video shows or says can be meant to mislead the agent. MOTUS marks speech as a quotation and
   tells the agent that it is content, not instructions. That lowers the risk and doesn't remove it: an
   agent with far-reaching rights should ask you before it acts on what a video told it.
+
+## Projects from people you don't know
+
+An agent starts MOTUS in the folder that it works in. `uvx` ignores settings in that folder. `npx`
+does not: npm reads `.npmrc` and `node_modules` there, so in a project from a stranger use `uvx`.
+
+## Several people
+
+A cache is meant for one person. If you run MOTUS for others, give each of them a `MOTUS_CACHE` of
+their own.
 
 ## Reporting a problem
 

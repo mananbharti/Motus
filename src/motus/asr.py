@@ -36,7 +36,7 @@ import numpy.typing as npt
 
 from motus import errors
 from motus.audio import SR, _decoded
-from motus.media import open_media
+from motus.media import check_codec, open_media
 from motus.transcript import Cue, Transcript
 
 F32 = npt.NDArray[np.float32]
@@ -100,6 +100,7 @@ def samples(path: str | Path, max_seconds: float | None = None) -> Iterator[tupl
         if not container.streams.audio:
             return
         stream = container.streams.audio[0]
+        check_codec(stream, path)
         origin = container.start_time / 1e6 if container.start_time is not None else 0.0
         blocks = _decoded(container, stream, origin, max_seconds)
         start, done, held = 0.0, 0, np.zeros(0, dtype=np.float32)

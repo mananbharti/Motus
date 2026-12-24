@@ -78,6 +78,20 @@ def test_a_download_has_a_folder_of_its_own(ytdlp: Callable[[str], Path], tmp_pa
     assert not video.parent.exists()
 
 
+def test_only_what_was_downloaded_is_deleted(tmp_path: Path) -> None:
+    downloads = tmp_path / "downloads"
+    got, mine = downloads / "0123456789abcdef", downloads / "mine"
+    videos = [f / "video.mp4" for f in (got, mine, tmp_path)]
+    for v in videos:
+        v.parent.mkdir(parents=True, exist_ok=True)
+        v.write_text("film")
+    for path in (downloads / "..", got / "..", got / ".." / "..", mine, tmp_path):
+        fetch.forget(path / "video.mp4", tmp_path)
+        assert all(v.exists() for v in videos)
+    fetch.forget(mine / ".." / got.name / "video.mp4", tmp_path)  # another way to the same
+    assert [v.exists() for v in videos] == [False, True, True]
+
+
 def test_a_project_does_not_bring_its_own(
     ytdlp: Callable[..., Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
