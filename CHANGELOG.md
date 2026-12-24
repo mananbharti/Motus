@@ -4,6 +4,17 @@ What changed for those who use MOTUS. Before 1.0, anything may still change.
 
 ## Unreleased
 
+- Safer with videos, subtitles and addresses from people you don't know: only formats that hold their
+  own pictures are opened, and size, length and memory have [limits](docs/how-it-works.md#limits).
+  Updating is recommended. [SECURITY.md](SECURITY.md) says what MOTUS can reach.
+- Long transcripts come in parts: `get_transcript` gives `next_t0` when there is more.
+- `get_video_overview` lists the clearest eight changes of a segment and says how many more there are.
+  Its `transcript` is now an object with the source, the origin, the number of cues and the language.
+- Speech recognition takes an hour of sound at a time. Agents name a Whisper model; a folder with a
+  model of your own goes into `$MOTUS_WHISPER_DIR` or, on the command line, into `--whisper-model`,
+  as a path with a `/`.
+- An index belongs to a file as it was: a file that has changed is indexed anew.
+- The cache is readable for its user only, and `delete_index` also deletes what MOTUS downloaded.
 - `npx -y motus-mcp` starts MOTUS as well: a small launcher is on
   [npm](https://www.npmjs.com/package/motus-mcp).
 - New documentation: [how MOTUS chooses](docs/how-it-works.md), and a page for the

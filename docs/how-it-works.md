@@ -60,7 +60,23 @@ your file.
 
 With the `asr` extra, faster-whisper recognises speech on the CPU when a video has no subtitles. Its
 model downloads on first use. To use one you already have, set `MOTUS_WHISPER_DIR` to a folder that
-holds `whisper-base/`.
+holds `whisper-base/`. Long videos are recognised an hour at a time.
+
+## Limits
+
+Beyond these MOTUS gives an error message, or leaves out the rest and says so.
+
+| | At most |
+|---|---|
+| Pictures | 8192 × 4352 pixels |
+| A video | 6 million frames, more than a day at 60 a second |
+| Its sound | 24 hours |
+| Subtitles | 16 MB |
+| Frames in one answer | 256, and 163 at 1280 × 720 |
+| A transcript in one answer | 40,000 characters; `next_t0` leads to the next part |
+| A download with `yt-dlp` | 30 minutes, 10 GB, no live streams |
+
+An index belongs to a file as it was. If the file changes, `index_video` makes a new one.
 
 ## Related work
 

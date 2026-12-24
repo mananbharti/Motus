@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -131,5 +132,6 @@ def test_a_cue_of_several_sentences_is_cut_between_them() -> None:
         (3, "Yes."),
     ]
     assert [x.t for x in got] == pytest.approx([0.0, 10.0, 13.33, 18.89], abs=0.01)
-    assert by_sentence(tr).cues[0] == tr.cues[0] and by_sentence(tr).cues[-1].t1 == 20.0
-    assert by_sentence(by_sentence(tr)) == by_sentence(tr)
+    cut = tuple(by_sentence(tr))
+    assert cut[0] == tr.cues[0] and cut[-1].t1 == 20.0
+    assert tuple(by_sentence(replace(tr, cues=cut))) == cut

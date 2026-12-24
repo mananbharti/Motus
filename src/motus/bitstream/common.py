@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from enum import IntEnum
 from typing import NamedTuple
 
@@ -20,6 +21,12 @@ class ParsedFrame(NamedTuple):
 
 
 UNKNOWN = ParsedFrame(FrameType.UNKNOWN, False)
+
+_START = b"\x00\x00\x01"
+
+# Units of a packet that are looked at. Parameter sets and other extras come before the first
+# slice, a few hundred at the most; a crafted packet can hold millions of them.
+MOST_UNITS = 10_000
 
 
 class BitstreamError(ValueError):
@@ -80,38 +87,35 @@ class BitReader:
         self.pos += n
 
 
-def iter_length_prefixed(data: bytes | memoryview, size_len: int) -> list[memoryview]:
-    """Split an AVCC/HVCC sample (length-prefixed NAL units) into NAL units."""
+def iter_length_prefixed(data: bytes | memoryview, size_len: int) -> Iterator[memoryview]:
+    """The NAL units of an AVCC/HVCC sample (each with its length before it)."""
     mv = memoryview(data)
-    units: list[memoryview] = []
     i, n = 0, len(mv)
-    while i + size_len <= n:
+    for _ in range(MOST_UNITS):
+        if i + size_len > n:
+            return
         length = int.from_bytes(mv[i : i + size_len], "big")
         i += size_len
         if length <= 0 or i + length > n:
-            break
-        units.append(mv[i : i + length])
+            return
+        yield mv[i : i + length]
         i += length
-    return units
 
 
-def iter_annexb(data: bytes | memoryview) -> list[memoryview]:
-    """Split an Annex B byte stream (start-code delimited) into NAL units."""
+def iter_annexb(data: bytes | memoryview) -> Iterator[memoryview]:
+    """The NAL units of an Annex B byte stream (each after a start code)."""
     raw = bytes(data)
     mv = memoryview(raw)
-    starts: list[int] = []
-    i = raw.find(b"\x00\x00\x01")
-    while i != -1:
-        starts.append(i + 3)
-        i = raw.find(b"\x00\x00\x01", i + 3)
-    units: list[memoryview] = []
-    for k, s in enumerate(starts):
-        e = starts[k + 1] - 3 if k + 1 < len(starts) else len(raw)
-        while e > s and raw[e - 1] == 0:  # trailing zero of a 4-byte start code
-            e -= 1
-        if e > s:
-            units.append(mv[s:e])
-    return units
+    start = raw.find(_START)
+    for _ in range(MOST_UNITS):
+        if start == -1:
+            return
+        s = start + len(_START)
+        start = raw.find(_START, s)
+        # without the trailing zero of a 4-byte start code
+        unit = mv[s : s + len(raw[s : start if start != -1 else len(raw)].rstrip(b"\x00"))]
+        if unit:
+            yield unit
 
 
 def looks_annexb(data: bytes | memoryview) -> bool:

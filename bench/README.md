@@ -70,8 +70,8 @@ their choice of frames is compared, not their prompts or their agents.
 ## Run it yourself
 
 It takes a graphics card with 8 GB, llama.cpp's `llama-server` and about 52 GB for models, videos and
-subtitles. An interrupted run goes on where it stopped, and every answer is logged with its frames,
-tokens and probabilities.
+subtitles. Every download is checked against a list of checksums. An interrupted run goes on where it
+stopped, and every answer is logged with its frames, tokens and probabilities.
 
 ```bash
 uv sync --extra bench
@@ -94,7 +94,7 @@ Which events a picker catches can be seen without any model or graphics card:
 Results are written to `bench/results/`, which git ignores. Those behind the table above are
 [in the history](https://github.com/mananbharti/Motus/tree/73ae3f9/bench/results), one line per answer.
 They hold ids, letters and measurements, not the texts of the datasets. Those of the held-out test will
-be attached to release 0.1.0.
+be attached to release 0.1.0, without letters where these would give away a dataset's right answers.
 
 ## What is where
 
@@ -108,4 +108,4 @@ be attached to release 0.1.0.
 | `score.py`, `report.py` | statistics, and the answers to the protocol's questions |
 | `missed.py`, `smeared.py`, `moments.py`, `moments_score.py` | where and why MOTUS misses, and what a better choice could gain |
 | `costs.py`, `token_costs.json` | a local model's tokens per image, measured |
-| `share.py` | cuts the datasets' own words out of results before they are passed on |
+| `share.py` | cuts the datasets' words and right letters out of results before they are passed on |

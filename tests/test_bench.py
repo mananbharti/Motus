@@ -303,7 +303,8 @@ class FakeVLM(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self) -> None:
-        self._send({"status": "ok"})
+        models = {"data": [{"id": "fake"}]}
+        self._send(models if self.path == "/v1/models" else {"status": "ok"})
 
     def do_POST(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -598,16 +599,30 @@ def test_belief_in_each_option_comes_from_the_first_token() -> None:
     assert prompt.option_probs({}, "ABCD") is None
 
 
-def test_model_server_keeps_no_old_prompts_in_ram(
+def test_what_the_model_server_is_started_with(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from bench import vlm
 
     monkeypatch.setattr(vlm, "model_files", lambda *_: (Path("lm.gguf"), Path("proj.gguf"), []))
     monkeypatch.setattr(vlm, "binary", lambda: ("llama-server", {"PATH": "/bin"}, []))
-    cmd, env = vlm.Server(vlm.BACKENDS["qwen3vl-2b"], tmp_path, tmp_path / "log").command()
-    assert env == {"PATH": "/bin", "LLAMA_ARG_CACHE_RAM": "0"}
+    server = vlm.Server(vlm.BACKENDS["qwen3vl-2b"], tmp_path, tmp_path / "log")
+    cmd, env = server.command()
+    secret = {"LLAMA_API_KEY": server.key, "LLAMA_ARG_ALIAS": server.name}
+    assert env == {"PATH": "/bin", "LLAMA_ARG_CACHE_RAM": "0"} | secret  # no old prompts in RAM
     assert cmd[cmd.index("--parallel") + 1] == "1"
+    assert not {server.key, server.name} & set(cmd) and server.key not in repr(server)
+    assert server.key != vlm.Server(server.backend, tmp_path, tmp_path / "log").key
+
+
+def test_only_our_own_model_server_will_do(fake_vlm: str, tmp_path: Path) -> None:
+    from bench import vlm
+
+    server = vlm.Server(vlm.BACKENDS["qwen3vl-2b"], tmp_path, tmp_path / "log")
+    server.port = int(fake_vlm.rsplit(":", 1)[1])
+    assert not server._ours()  # somebody else was quicker to take the port
+    server.name = "fake"
+    assert server._ours()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the stand-in is a shell script")

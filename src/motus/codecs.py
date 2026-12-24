@@ -10,9 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-import av
-
 from motus.bitstream import make_parser
+from motus.media import DECODE, decoded, is_cover_art, open_media
 
 
 @dataclass(frozen=True)
@@ -56,20 +55,15 @@ def static(codec: str) -> Capabilities:
 
 def detect(path: str | Path, frames: int = 16) -> Capabilities:
     """Decode the first ``frames`` frames with side-data export on and see what arrives."""
-    with av.open(str(path)) as container:
-        stream = next(s for s in container.streams.video if not _is_cover_art(s))
+    with open_media(path) as container:
+        stream = next(s for s in container.streams.video if not is_cover_art(s))
         cc = stream.codec_context
-        cc.options = {"flags2": "+export_mvs", "export_side_data": "venc_params"}
+        cc.options = {"flags2": "+export_mvs", "export_side_data": "venc_params", **DECODE}
         mv = qp = False
-        for n, frame in enumerate(container.decode(stream)):
+        for n, frame in enumerate(decoded(container, stream, path)):
             kinds = " ".join(str(k) for k in frame.side_data)
             mv |= "MOTION_VECTORS" in kinds
             qp |= "VIDEO_ENC_PARAMS" in kinds
             if n + 1 >= frames or (mv and qp):
                 break
         return Capabilities(cc.name, make_parser(cc.name, None) is not None, mv, qp, measured=True)
-
-
-def _is_cover_art(stream: av.stream.Stream) -> bool:
-    disposition = int(getattr(stream, "disposition", 0) or 0)
-    return bool(disposition & int(av.stream.Disposition.attached_pic))

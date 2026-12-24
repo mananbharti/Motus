@@ -54,6 +54,8 @@ def whisper(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[FakeWhisper]]:
     mod = types.ModuleType("faster_whisper")
     mod.__spec__ = importlib.machinery.ModuleSpec("faster_whisper", None)
     mod.WhisperModel = FakeWhisper  # type: ignore[attr-defined]
+    mod.available_models = lambda: ["tiny", "base", "small"]  # type: ignore[attr-defined]
+    mod.download_model = "/hub/{}".format  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "faster_whisper", mod)
     FakeWhisper.loads, FakeWhisper.calls, FakeWhisper.fail = [], [], None
     FakeWhisper.script = script()

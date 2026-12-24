@@ -37,6 +37,14 @@ def unreadable(path: str, why: str) -> MotusError:
     )
 
 
+def too_large(path: str, what: str) -> MotusError:
+    return MotusError(
+        "too_large",
+        f"{path}: {what} is more than MOTUS takes on",
+        "convert it to a smaller size, or cut it into parts",
+    )
+
+
 def no_video_stream(path: str) -> MotusError:
     return MotusError(
         "no_video_stream",
@@ -58,6 +66,14 @@ def source_missing(path: str, video_id: str) -> MotusError:
         "source_missing",
         f"the indexed file is no longer at {path} (video_id {video_id})",
         "call index_video with the file's new path; the cached analysis is reused",
+    )
+
+
+def source_changed(path: str, video_id: str) -> MotusError:
+    return MotusError(
+        "source_changed",
+        f"{path} was changed after it was indexed (video_id {video_id})",
+        "call index_video with its path again",
     )
 
 

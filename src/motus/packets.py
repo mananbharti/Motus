@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import time
+from array import array
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -21,7 +22,7 @@ import numpy.typing as npt
 
 from motus import errors
 from motus.bitstream import FrameType, make_parser
-from motus.codecs import _is_cover_art
+from motus.media import FRAMES, is_cover_art, open_media
 
 F64 = npt.NDArray[np.float64]
 I64 = npt.NDArray[np.int64]
@@ -84,16 +85,9 @@ def _rational(tb: object) -> Fraction:
 
 def read_tier0(path: str | Path, *, audio: bool = True, max_seconds: float | None = None) -> Tier0:
     """Demux ``path`` once and return per-packet statistics for video (and audio)."""
-    p = Path(path)
-    if not p.is_file():
-        raise errors.input_not_found(str(path))
     t0 = time.perf_counter()
-    try:
-        container = av.open(str(p))
-    except av.error.FFmpegError as e:
-        raise errors.unreadable(str(path), str(e)) from e
-    with container:
-        videos = [s for s in container.streams.video if not _is_cover_art(s)]
+    with open_media(path) as container:
+        videos = [s for s in container.streams.video if not is_cover_art(s)]
         if not videos:
             raise errors.no_video_stream(str(path))
         vs = videos[0]
@@ -107,15 +101,9 @@ def read_tier0(path: str | Path, *, audio: bool = True, max_seconds: float | Non
         vtb_s = float(vtb)
         atb_s = float(_rational(a_s.time_base)) if a_s is not None else 0.0
 
-        v_pts: list[int] = []
-        v_t: list[float] = []
-        v_size: list[int] = []
-        v_key: list[bool] = []
-        v_type: list[int] = []
-        v_hidden: list[bool] = []
-        a_t: list[float] = []
-        a_size: list[int] = []
-        a_dur: list[float] = []
+        v_pts, v_t, v_size = array("q"), array("d"), array("q")
+        v_key, v_type, v_hidden = array("b"), array("b"), array("b")
+        a_t, a_size, a_dur = array("d"), array("q"), array("d")
 
         streams: list[int | av.stream.Stream] = [vs] if a_s is None else [vs, a_s]
         for pkt in container.demux(streams):
@@ -126,6 +114,8 @@ def read_tier0(path: str | Path, *, audio: bool = True, max_seconds: float | Non
                 sec = ts * vtb_s - origin if ts is not None else math.nan
                 if max_seconds is not None and sec > max_seconds:
                     break
+                if len(v_t) == FRAMES:
+                    raise errors.too_large(str(path), f"a video of over {FRAMES:,} frames")
                 v_pts.append(ts if ts is not None else -1)
                 v_t.append(sec)
                 v_size.append(pkt.size)
@@ -135,6 +125,8 @@ def read_tier0(path: str | Path, *, audio: bool = True, max_seconds: float | Non
                     v_type.append(int(parsed.ftype))
                     v_hidden.append(parsed.hidden)
             else:
+                if len(a_t) == FRAMES:
+                    raise errors.too_large(str(path), f"a soundtrack of over {FRAMES:,} packets")
                 a_t.append(ts * atb_s - origin if ts is not None else math.nan)
                 a_size.append(pkt.size)
                 a_dur.append(pkt.duration * atb_s if pkt.duration else 0.0)

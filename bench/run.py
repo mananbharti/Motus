@@ -31,6 +31,7 @@ import io
 import itertools
 import json
 import logging
+import os
 import platform
 import signal
 import subprocess
@@ -136,7 +137,7 @@ def _backend(args: argparse.Namespace, out: Path, meta: dict[str, Any]) -> Itera
     if args.plan_only:
         yield None
     elif args.server_url:
-        client = Client(args.server_url)
+        client = Client(args.server_url, key=os.environ.get("LLAMA_API_KEY"))
         if not client.healthy():
             raise SystemExit(f"no healthy server at {args.server_url}")
         yield client
@@ -148,7 +149,7 @@ def _backend(args: argparse.Namespace, out: Path, meta: dict[str, Any]) -> Itera
             log.info("llama-server devices: %s", server.devices or "CPU only")
             meta["server_devices"] = server.devices
             (out / "run.json").write_text(json.dumps(meta, indent=1) + "\n")
-            yield Client(server.url)
+            yield server.client()
 
 
 def _warm_up(client: Client, frames: int) -> list[float]:

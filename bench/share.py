@@ -1,12 +1,14 @@
-"""Get finished runs ready to be passed on: read the answers again, cut the datasets' own words.
+"""Get finished runs ready to be passed on: read the answers again, cut what belongs to a dataset.
 
     python -m bench.share bench/results/test-2b-*
 
-Models like to repeat the option they choose, and the terms of Video-MME forbid passing on any
-part of it. So for questions that aren't ours, what stays of a reply is the letter it was read
-as. The full replies go to ``bench/cache/full``, which git ignores, and are taken from there when
-this runs again. Reading them again matters after the reader in ``bench.prompt`` was corrected:
-how many answers that changes is printed, but not in whose favour.
+Models like to repeat the option they choose, and the terms of Video-MME forbid passing on any part
+of it, its right answers included. Which letter a model chose gives those away as soon as one
+knows that it was right. So for questions that aren't ours, what stays of an answer is whether it
+was right, and how much of the model's belief lay on the right letter. The full rows go to
+``bench/cache/full``, which git ignores, and are taken from there when this runs again. Reading
+them again matters after the reader in ``bench.prompt`` was corrected: how many answers that
+changes is printed, but not in whose favour.
 """
 
 from __future__ import annotations
@@ -22,26 +24,34 @@ from bench.prompt import parse_answer
 from bench.run import KEY
 from bench.tasks import MADE, Question, load
 
-CUT = "…"  # stands for the words left out
-KEYLESS = ("videomme",)  # terms that cover the right letters as well
+CUT = "…"  # stands for what was left out
 
 
 def is_cut(row: dict[str, Any]) -> bool:
-    return row.get("reply", "")[-1:] == CUT and len(row["reply"]) <= 3  # "B …"
+    """Whether the words are gone; "B …" is how they were cut at first."""
+    return row.get("reply", "")[-1:] == CUT and len(row["reply"]) <= 3
 
 
-def shared(row: dict[str, Any], q: Question) -> dict[str, Any]:
-    """The row with its reply read by today's rules, and without the dataset's words."""
+def reading(row: dict[str, Any], cut: bool) -> tuple[Any, ...]:
+    """How an answer was read, as far as a row still tells that was ``cut``."""
+    pred = row.get("pred")
+    return pred is None if cut else pred, row.get("correct")
+
+
+def read_again(row: dict[str, Any], q: Question) -> dict[str, Any]:
+    """The row with its reply read by today's rules."""
     if "reply" not in row:
         return row
     pred = parse_answer(row["reply"], q.options)
-    row = {**row, "pred": pred, "correct": pred == q.answer}
-    if row["task"] not in MADE:
-        bare = row["reply"].strip(" .()") in ("", *q.letters)
-        row["reply"] = row["reply"] if bare else f"{pred} {CUT}" if pred else CUT
-    if row["task"] in KEYLESS:
-        row.pop("gold", None)
-    return row
+    return {**row, "pred": pred, "correct": pred == q.answer}
+
+
+def cut(row: dict[str, Any]) -> dict[str, Any]:
+    """The row without the dataset's words, and without a letter to tell the right one by."""
+    if "reply" not in row or row["task"] in MADE:
+        return row
+    out = {k: v for k, v in row.items() if k not in ("gold", "p")}
+    return out | {"reply": CUT, "pred": row["pred"] and CUT}
 
 
 def share(run: Path, data: Path, full: Path) -> Counter[str]:
@@ -66,9 +76,11 @@ def share(run: Path, data: Path, full: Path) -> Counter[str]:
     count: Counter[str] = Counter(rows=len(rows))
     out = []
     for old in rows:
-        q = questions(old["task"], old["split"])[old["qid"]]
-        new = shared(whole.get(key(old), old), q)
-        count["read differently"] += new.get("pred") != old.get("pred")
+        row = whole.get(key(old), old)
+        if not is_cut(row):
+            row = read_again(row, questions(old["task"], old["split"])[old["qid"]])
+        new = cut(row)
+        count["read differently"] += reading(row, is_cut(old)) != reading(old, is_cut(old))
         count["not read"] += "reply" in new and new["pred"] is None
         count["cut"] += is_cut(new)
         out.append(json.dumps(new) + "\n")

@@ -180,3 +180,25 @@ row threading off, which gave the same file in 12 of 12 tries.
 result files here", above, are those in [the history](https://github.com/mananbharti/Motus/tree/73ae3f9/bench/results);
 those of the test will be attached to release 0.1.0. "The master doc" is the design document that MOTUS
 started from, which is not public; its allocator is `motus frames --picker segments`.
+
+## Notes of 24 December 2026
+
+**Order, changed.** The first three timing runs were disturbed by other work on the computer. They were
+put aside and will be repeated. The 8B model is now tested first, and the times come last.
+
+**Videos that are there twice.** EgoSchema's 500 files are 453 videos: 47 are there twice, the same
+to the byte, under another name and with another question. In 32 of these pairs both are in the test
+half; in 15 one of the two is among the 100 development videos. This was found when the answers of the
+2B model had been scored. The halves stay as they are. The report will add the comparison on EgoSchema
+without those 15 questions, and with a pair counted as one video.
+
+**Limits.** MOTUS got limits for files from strangers (`SECURITY.md`). They change no choice: for all
+953 videos of the four sets, each choice of frames and speech was made again by the new code at up to
+four budgets, 28,321 in all, and none differed; 148 of the videos were also indexed again from
+scratch. The answers of both models were given with the code before, the times are taken with the
+code after.
+
+**Letters left out as well.** The letter that a model chose gives away the right one as soon as it says
+that it was right. So result files that are passed on no longer hold letters for questions of
+Video-MME and EgoSchema, only whether an answer was right, and how much of the model's belief lay on
+the right one.

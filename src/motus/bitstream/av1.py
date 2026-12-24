@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from motus.bitstream.common import BitReader, BitstreamError, FrameType, ParsedFrame
+from motus.bitstream.common import MOST_UNITS, BitReader, BitstreamError, FrameType, ParsedFrame
 
 _SEQUENCE_HEADER, _FRAME_HEADER, _FRAME = 1, 3, 6
 
@@ -27,7 +27,9 @@ def _leb128(mv: memoryview, i: int) -> tuple[int, int]:
 def iter_obus(data: bytes | memoryview) -> Iterator[tuple[int, memoryview]]:
     mv = memoryview(data)
     i, n = 0, len(mv)
-    while i < n:
+    for _ in range(MOST_UNITS):
+        if i >= n:
+            return
         header = mv[i]
         i += 1
         obu_type = (header >> 3) & 0xF
@@ -42,6 +44,21 @@ def iter_obus(data: bytes | memoryview) -> Iterator[tuple[int, memoryview]]:
             raise BitstreamError("truncated OBU")
         yield obu_type, mv[i : i + size]
         i += size
+
+
+def pictures(data: bytes | memoryview) -> int:
+    """How many pictures a decoder hands out for ``data``: one for a packet of a real video, or
+    one for each of up to four layers. Twenty bytes are enough for one more."""
+    shown = units = 0
+    try:
+        for obu_type, payload in iter_obus(data):
+            units += 1
+            if obu_type in (_FRAME_HEADER, _FRAME) and len(payload):
+                first = payload[0]  # show_existing_frame, frame_type (2 bits), show_frame
+                shown += bool(first & 0x80 or first & 0x10)
+    except BitstreamError:
+        pass  # the decoder gets no further either
+    return shown if units < MOST_UNITS else MOST_UNITS
 
 
 class Av1Parser:

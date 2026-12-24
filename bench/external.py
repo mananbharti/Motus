@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import itertools
 import re
+import shutil
 import subprocess
 import tempfile
 from collections import deque
@@ -40,6 +41,9 @@ from av.video.reformatter import VideoReformatter
 from PIL import Image
 
 from bench import native
+from motus import errors
+from motus.fetch import SPARE_BYTES
+from motus.media import DECODE, open_media
 
 F64 = npt.NDArray[np.float64]
 I32 = npt.NDArray[np.int32]
@@ -163,9 +167,10 @@ def content_scores(path: Path) -> Scores:
     change: Change | None = None
     size: tuple[int, int] | None = None
     to_bgra = VideoReformatter()
-    with av.open(str(path)) as c:
+    with open_media(path) as c:
         vs = c.streams.video[0]
         vs.codec_context.thread_type = "AUTO"
+        vs.codec_context.options = dict(DECODE)
         fps = float(vs.average_rate or 0.0)
         duration = float(c.duration or 0) / 1e6
         first = float((vs.start_time or 0) * vs.time_base)
@@ -178,6 +183,8 @@ def content_scores(path: Path) -> Scores:
                 continue  # the detector skips frames whose size changes mid-stream
             scores.append(change(to_bgra.reformat(frame, format="bgra").planes[0]))
             times.append(float(frame.pts * frame.time_base) - first)
+    if max(duration, *times[-1:]) > LONGEST_S:
+        raise errors.unreadable(str(path), "it claims to last for more than a day")
     return Scores(np.array(times), np.array(scores), fps, duration)
 
 
@@ -204,6 +211,7 @@ def adaptive_cuts(t: F64, score: F64, fps: float) -> list[float]:
 
 CHUNK_S = 30.0  # shots when the detector finds no cut
 SHOT_GAP_S = 20.0  # longer shots have a keyframe every this many seconds
+LONGEST_S = 24 * 3600.0  # not the tool's: how long a video lasts is only what its file says
 
 
 def shots(cuts: Sequence[float], end: float, duration: float) -> list[tuple[float, float]]:
@@ -247,6 +255,8 @@ def contact_sheet(path: Path) -> list[float]:
 SCENE = 0.3  # ffmpeg scene score of a candidate
 FLOOR_S = 1.0  # and at least one candidate per this many seconds
 WIDTH = 640  # candidates are compared at this width
+MOST_CANDIDATES = 50_000  # not the tool's: with more than this the video is given up, ...
+TIMEOUT_S = 3600.0  # ... and after this long
 
 CHANGED_PCT = 8.0  # the tool's dedup threshold: % of cells that must change
 KEPT_WINDOW = 4  # a frame is compared with this many kept frames
@@ -363,15 +373,18 @@ def _times(log: str) -> list[float]:
 
 def lossless_copy(path: Path, out: Path) -> None:
     """The same pictures at the same timestamps, in a codec that every ffmpeg can decode."""
-    with av.open(str(path)) as src, av.open(str(out), "w", format="nut") as dst:
+    with open_media(path) as src, av.open(str(out), "w", format="nut") as dst:
         stream = src.streams.video[0]
         stream.thread_type = "AUTO"
+        stream.codec_context.options = dict(DECODE)
         copy = dst.add_stream("ffv1", rate=stream.average_rate)
         copy.codec_context.width, copy.codec_context.height = stream.width, stream.height
         copy.codec_context.pix_fmt = cast(str, stream.pix_fmt)
         assert stream.time_base is not None
         copy.codec_context.time_base = copy.time_base = stream.time_base
-        for frame in src.decode(stream):
+        for i, frame in enumerate(src.decode(stream)):
+            if i % 100 == 0 and shutil.disk_usage(out.parent).free < SPARE_BYTES:
+                raise RuntimeError(f"no room on the disk for a lossless copy of {path}")
             frame.pict_type = av.video.frame.PictureType.NONE
             dst.mux(copy.encode(frame))
         dst.mux(copy.encode(None))
@@ -382,16 +395,22 @@ def crv_candidates(path: Path, out: Path) -> tuple[list[Path], list[float]]:
 
     Some builds of ffmpeg have no decoder for some codecs (Fedora's has none for HEVC). That is
     no fault of the tool's, so it is then given a lossless copy of the video."""
-    with av.open(str(path)) as c:
+    with open_media(path) as c:
         rate = c.streams.video[0].average_rate
     every = max(1, round(float(rate or 25.0) * FLOOR_S))
     chain = f"select='gt(scene,{SCENE})+not(mod(n,{every}))',showinfo,scale={WIDTH}:-1"
 
     def run(source: Path) -> str:
         cmd = ["ffmpeg", "-i", str(source), "-vf", chain, "-fps_mode", "vfr"]
+        cmd += ["-frames:v", str(MOST_CANDIDATES)]
         cmd += [str(out / "raw_%05d.jpg"), "-hide_banner", "-loglevel", "info"]
         return subprocess.run(
-            cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace"
+            cmd,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=TIMEOUT_S,
         ).stderr
 
     said = run(path)

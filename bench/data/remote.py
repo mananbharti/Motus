@@ -116,11 +116,12 @@ def _append_range(part: Path, url: str, offset: int, total: int, fetched: _Count
     if have == total:
         return
     with _open(url, offset + have, offset + total - 1) as r, part.open("ab") as f:
-        while block := r.read(NET_CHUNK):
+        # no more than was asked for, whatever the server sends
+        while have < total and (block := r.read(min(NET_CHUNK, total - have))):
             f.write(block)
+            have += len(block)
             fetched.n += len(block)
             TOTAL.n += len(block)
-    have = part.stat().st_size
     if have != total:
         raise OSError(f"connection closed at {have} of {total} bytes")
 
@@ -128,7 +129,7 @@ def _append_range(part: Path, url: str, offset: int, total: int, fetched: _Count
 def read_range(url: str, start: int, length: int) -> bytes:
     def go() -> bytes:
         with _open(url, start, start + length - 1) as r:
-            data: bytes = r.read()
+            data: bytes = r.read(length)
         if len(data) != length:
             raise OSError(f"short read: wanted {length} bytes, got {len(data)}")
         return data
@@ -140,6 +141,7 @@ class RangeFile(io.RawIOBase):
     """Read-only, seekable view of a remote file, fetched in cached 64 KiB blocks."""
 
     BLOCK = 64 * 1024
+    MOST = 64 << 20  # in one read: the list of an archive with half a million members
 
     def __init__(self, url: str) -> None:
         super().__init__()
@@ -170,6 +172,8 @@ class RangeFile(io.RawIOBase):
     def read(self, n: int | None = -1) -> bytes:
         if n is None or n < 0:
             n = self.size - self.pos
+        if n > self.MOST:
+            raise IntegrityError(f"{self.url}: a list of members of {n} bytes")
         out = bytearray()
         while n > 0 and self.pos < self.size:
             block = self._block(self.pos // self.BLOCK)
@@ -231,8 +235,8 @@ def _data_start(url: str, m: ZipMember) -> int:
     return int(m.header_offset + 30 + name_len + extra_len)
 
 
-def _finish_member(raw: Path, m: ZipMember, dest: Path) -> None:
-    """Inflate (or adopt) the member's raw bytes locally, verifying size and CRC-32."""
+def _finish_member(raw: Path, m: ZipMember, dest: Path, sha256: str | None = None) -> None:
+    """Inflate (or adopt) the member's raw bytes locally, verifying size, CRC-32 and SHA-256."""
     crc, size = 0, 0
     if m.compress_type == zipfile.ZIP_STORED:
         crc, size = _crc_of_file(raw), raw.stat().st_size
@@ -241,13 +245,15 @@ def _finish_member(raw: Path, m: ZipMember, dest: Path) -> None:
         out = dest.with_name(dest.name + ".part")
         inflater = zlib.decompressobj(-15)
         with raw.open("rb") as src, out.open("wb") as f:
-            while block := src.read(CHUNK):
-                data = inflater.decompress(block)
+            # a megabyte at a time and no further than the size that the archive names
+            while size <= m.file_size and (block := inflater.unconsumed_tail or src.read(CHUNK)):
+                data = inflater.decompress(block, CHUNK)
                 f.write(data)
                 crc, size = zlib.crc32(data, crc), size + len(data)
-            data = inflater.flush()
-            f.write(data)
-            crc, size = zlib.crc32(data, crc), size + len(data)
+            if size <= m.file_size:
+                data = inflater.flush()
+                f.write(data)
+                crc, size = zlib.crc32(data, crc), size + len(data)
     if size != m.file_size or crc != m.crc:
         out.unlink(missing_ok=True)
         raw.unlink(missing_ok=True)
@@ -255,12 +261,17 @@ def _finish_member(raw: Path, m: ZipMember, dest: Path) -> None:
             f"{m.name}: integrity check failed (size {size}/{m.file_size}, "
             f"crc {crc:#010x}/{m.crc:#010x}); partial data discarded"
         )
+    if sha256 is not None and (got := sha256_of(out)) != sha256:
+        out.unlink(missing_ok=True)
+        raw.unlink(missing_ok=True)
+        raise IntegrityError(f"{m.name}: sha256 {got} != expected {sha256}; discarded")
     out.rename(dest)
     raw.unlink(missing_ok=True)
 
 
-def extract_member(zip_url: str, m: ZipMember, dest: Path) -> int:
-    """Fetch one zip member into ``dest``, verified by size and CRC-32. Returns bytes fetched.
+def extract_member(zip_url: str, m: ZipMember, dest: Path, sha256: str | None = None) -> int:
+    """Fetch one zip member into ``dest``, verified by size and CRC-32, and by SHA-256 when it is
+    given. Returns bytes fetched.
 
     The member's compressed bytes go to ``<dest>.zpart`` with byte-range resume, so a dropped
     connection costs at most one network read, deflated members included; inflation and the
@@ -279,7 +290,7 @@ def extract_member(zip_url: str, m: ZipMember, dest: Path) -> int:
         _append_range(raw, url, _data_start(url, m), m.compress_size, fetched)
 
     retry(attempt, f"fetch {m.name}", progress=lambda: fetched.n)
-    _finish_member(raw, m, dest)
+    _finish_member(raw, m, dest, sha256)
     return fetched.n
 
 

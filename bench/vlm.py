@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import shutil
 import socket
 import subprocess
@@ -55,9 +56,12 @@ class Reply:
 
 
 class Client:
-    def __init__(self, base_url: str, timeout_s: float = 1800.0) -> None:
+    def __init__(self, base_url: str, timeout_s: float = 1800.0, key: str | None = None) -> None:
         self.base = base_url.rstrip("/")
         self.timeout = timeout_s
+        self._headers = {"Content-Type": "application/json"}
+        if key:
+            self._headers["Authorization"] = f"Bearer {key}"
         self._frames: list[Any] | None = None  # what the server's prompt cache starts with
         self._counts: dict[str, int] = {}
 
@@ -74,7 +78,7 @@ class Client:
             req = urllib.request.Request(
                 self.base + "/tokenize",
                 data=json.dumps({"content": text}).encode(),
-                headers={"Content-Type": "application/json"},
+                headers=self._headers,
             )
             with urllib.request.urlopen(req, timeout=60) as r:
                 self._counts[text] = len(json.loads(r.read())["tokens"])
@@ -117,7 +121,7 @@ class Client:
         req = urllib.request.Request(
             self.base + "/v1/chat/completions",
             data=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"},
+            headers=self._headers,
         )
         start = time.perf_counter()
         try:
@@ -220,26 +224,48 @@ def _free_port() -> int:
 
 @dataclass
 class Server:
+    """A llama-server of our own. Other accounts on the computer can reach its port, so it answers
+    only to a key; and they could be quicker to take the port, so it has a name to be known by.
+    Both go to it through its environment, which is not theirs to read."""
+
     backend: Backend
     models: Path
     log: Path
     extra: tuple[str, ...] = ()
     gpu_layers: int = 99
-    port: int = field(default_factory=_free_port)
+    port: int = 0
     devices: list[str] = field(default_factory=list)
+    key: str = field(default_factory=lambda: secrets.token_hex(16), repr=False)
+    name: str = field(default_factory=lambda: secrets.token_hex(16), repr=False)
     _proc: subprocess.Popen[bytes] | None = None
 
     @property
     def url(self) -> str:
         return f"http://127.0.0.1:{self.port}"
 
+    def client(self) -> Client:
+        return Client(self.url, key=self.key)
+
+    def _ours(self) -> bool:
+        """Whether it is this server that answers at the port."""
+        asked = urllib.request.Request(
+            self.url + "/v1/models", headers={"Authorization": f"Bearer {self.key}"}
+        )
+        try:
+            with urllib.request.urlopen(asked, timeout=5) as r:
+                return bool(json.loads(r.read(1 << 20))["data"][0]["id"] == self.name)
+        except (OSError, ValueError, LookupError):
+            return False
+
     def command(self) -> tuple[list[str], dict[str, str]]:
         lm, proj, _ = model_files(self.backend, self.models)
         exe, env, self.devices = binary()
+        self.port = _free_port()
         # llama-server keeps old prompts in RAM, up to 8 GiB by default. Nothing here goes back
         # to one, and on a 16 GB machine it exhausts the memory. (An environment variable, since
         # builds without that cache would refuse the flag.)
         env = {**env, "LLAMA_ARG_CACHE_RAM": "0"}
+        env |= {"LLAMA_API_KEY": self.key, "LLAMA_ARG_ALIAS": self.name}
         cmd = [
             exe,
             "--model", str(lm),
@@ -267,7 +293,7 @@ class Server:
                 raise RuntimeError(
                     f"llama-server exited with {self._proc.returncode}; see {self.log}"
                 )
-            if client.healthy():
+            if client.healthy() and self._ours():
                 return self
             time.sleep(1.0)
         self.__exit__(None, None, None)

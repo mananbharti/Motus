@@ -18,6 +18,7 @@ import itertools
 import json
 import logging
 import math
+import os
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -104,12 +105,12 @@ def main(argv: list[str] | None = None) -> None:
     a = p.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     if a.server_url:
-        client = Client(a.server_url)
+        client = Client(a.server_url, key=os.environ.get("LLAMA_API_KEY"))
         measured, caption = measure(client), measure_caption(client)
     else:
         log = Path("bench/results/costs") / f"{a.backend}-server.log"
         with Server(BACKENDS[a.backend], a.models, log) as server:
-            client = Client(server.url)
+            client = server.client()
             measured, caption = measure(client), measure_caption(client)
     grid, err = fit_grid(a.backend, measured)
     table = json.loads(FILE.read_text()) if FILE.is_file() else {}

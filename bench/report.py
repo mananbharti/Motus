@@ -377,6 +377,9 @@ def tex(found: dict[str, str]) -> str:
         s = s.replace("<", "$<$").replace("+", "$+$")
         return re.sub(r"(?<![\w$])-(?=\d)", "$-$", s)
 
+    for k in found:  # names of methods, tasks and kinds come from files
+        if not re.fullmatch(r"[\w/.,+ @-]+", k, re.ASCII):
+            raise ValueError(f"not a name for LaTeX: {k!r}")
     head = "% Written by bench/report.py from the run logs; do not edit.\n"
     lines = (
         f"\\expandafter\\def\\csname n@{k}\\endcsname{{{printed(v)}}}\n" for k, v in found.items()

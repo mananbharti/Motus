@@ -27,18 +27,20 @@ from __future__ import annotations
 import io
 import os
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import av
 from PIL import Image
 
 from motus import errors
-from motus.codecs import _is_cover_art
+from motus.media import DECODE, check_packet, decoders, is_cover_art, open_media
 from motus.packets import _rational
+
+T = TypeVar("T")
 
 
 @dataclass(frozen=True)
@@ -100,8 +102,9 @@ class _Reader:
 
     def __init__(self, path: Path, container: Any, reseek_s: float, threads: int) -> None:
         self.path, self.container, self.reseek_s = path, container, reseek_s
-        self.stream = next(s for s in container.streams.video if not _is_cover_art(s))
+        self.stream = next(s for s in container.streams.video if not is_cover_art(s))
         self.codec = self.stream.codec_context
+        self.codec.options = DECODE
         self.codec.thread_type = "AUTO"
         self.codec.thread_count = threads
         self.skips = self.codec.name in SKIPPABLE
@@ -151,6 +154,7 @@ class _Reader:
             return None
         if abs(self._time(first.pts) - want) > EPS:
             return None
+        check_packet(first, self.path)
         self.codec.skip_frame = "DEFAULT"
         self.packets = None  # the decoder is drained here; whatever comes next seeks
         for f in [*self.codec.decode(first), *self.codec.decode(None)]:
@@ -176,6 +180,7 @@ class _Reader:
                 self.due.append(t)
             if packet.dts is not None:
                 self.last_dts = packet.dts
+            check_packet(packet, self.path)
             for f in packet.decode():
                 if f.pts is None:
                     raise errors.unreadable(str(self.path), "frames carry no timestamps")
@@ -211,16 +216,21 @@ class _Reader:
 
 
 def _run(
-    path: Path, requests: list[tuple[int, float, int]], reseek_s: float, threads: int
-) -> list[tuple[int, ExtractedFrame]]:
-    out: list[tuple[int, ExtractedFrame]] = []
-    with av.open(str(path)) as container:
+    path: Path,
+    requests: list[tuple[int, float, int]],
+    then: Callable[[int, ExtractedFrame], T],
+    reseek_s: float,
+    threads: int,
+) -> list[tuple[int, T]]:
+    out: list[tuple[int, T]] = []
+    with open_media(path) as container:
         reader = _Reader(path, container, reseek_s, threads)
         ratio = reader.stream.sample_aspect_ratio
         sar = float(ratio) if ratio else 1.0
         for order, want, tier in requests:
             t, frame = reader.find(want)
-            out.append((order, ExtractedFrame(want, t, tier, _to_image(frame, tier, sar))))
+            image = _to_image(frame, tier, sar)
+            out.append((order, then(order, ExtractedFrame(want, t, tier, image))))
     return out
 
 
@@ -232,25 +242,36 @@ def extract(
     reseek_s: float = 3.0,
 ) -> list[ExtractedFrame]:
     """Decode the frames shown at each ``(time_s, tier)`` request; results in request order."""
+    return extract_each(path, requests, lambda _, f: f, workers=workers, reseek_s=reseek_s)
+
+
+def extract_each(
+    path: str | Path,
+    requests: list[tuple[float, int]],
+    then: Callable[[int, ExtractedFrame], T],
+    *,
+    workers: int = WORKERS,
+    reseek_s: float = 3.0,
+) -> list[T]:
+    """What ``then`` makes of each frame, given its place among the requests. It is called as
+    soon as the frame is there, on several threads, so that large frames need not all be held."""
     p = Path(path)
     if not p.is_file():
         raise errors.input_not_found(str(path))
     if not requests:
         return []
-    try:
-        with av.open(str(p)) as container:
-            pixels = [
-                s.codec_context.width * s.codec_context.height for s in container.streams.video
-            ]
-    except av.error.FFmpegError as e:
-        raise errors.unreadable(str(path), str(e)) from e
-    if max(pixels, default=0) > LARGE:
-        workers = (workers + 1) // 2
+    with open_media(p) as container:
+        sizes = [s.codec_context.width * s.codec_context.height for s in container.streams.video]
+    pixels = max(sizes, default=0)
+    workers = decoders(pixels, (workers + 1) // 2 if pixels > LARGE else workers)
     ordered = sorted((t, order, tier) for order, (t, tier) in enumerate(requests))
     jobs = [(order, t, tier) for t, order, tier in ordered]
     k = max(1, min(workers, len(jobs)))
     runs = [jobs[i * len(jobs) // k : (i + 1) * len(jobs) // k] for i in range(k)]
     threads = max(1, 4 // k)  # a little frame threading per decoder when there are few runs
-    with ThreadPoolExecutor(k) as ex:
-        parts = list(ex.map(lambda r: _run(p, r, reseek_s, threads), runs))
+    try:
+        with ThreadPoolExecutor(k) as ex:
+            parts = list(ex.map(lambda r: _run(p, r, then, reseek_s, threads), runs))
+    except av.error.FFmpegError as e:
+        raise errors.unreadable(str(path), f"decoding failed: {e.strerror or e}") from e
     return [f for _, f in sorted((x for part in parts for x in part), key=lambda x: x[0])]

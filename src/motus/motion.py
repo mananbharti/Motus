@@ -46,7 +46,7 @@ from av.sidedata.encparams import VideoEncParams
 
 from motus import errors
 from motus.bitstream import FrameType
-from motus.codecs import _is_cover_art
+from motus.media import DECODE, decoders, is_cover_art, open_media
 from motus.packets import VideoPackets, _rational, read_tier0
 
 F64 = npt.NDArray[np.float64]
@@ -224,8 +224,8 @@ def _decode(
 ) -> _Decoded:
     rows: list[Row] = []
     error: str | None = None
-    with av.open(str(path)) as container:
-        vs = next(s for s in container.streams.video if not _is_cover_art(s))
+    with open_media(path) as container:
+        vs = next(s for s in container.streams.video if not is_cover_art(s))
         cc = vs.codec_context
         cc.options = cast(Any, options)
         cc.thread_type = "SLICE"  # never FRAME: see the module docstring
@@ -295,16 +295,13 @@ def read_tier1(
     ``skip_deblock=False`` exists to verify the claim in the module docstring.
     """
     p = Path(path)
-    if not p.is_file():
-        raise errors.input_not_found(str(path))
     t0 = time.perf_counter()
-    try:
-        av.open(str(p)).close()
-    except av.error.FFmpegError as e:
-        raise errors.unreadable(str(path), str(e)) from e
+    with open_media(path) as container:
+        sizes = [s.codec_context.width * s.codec_context.height for s in container.streams.video]
+    workers = decoders(max(sizes, default=0), workers)
     if packets is None:
         packets = read_tier0(p, audio=False, max_seconds=max_seconds).video
-    options = {"flags2": "+export_mvs"}
+    options = {"flags2": "+export_mvs", **DECODE}
     if qp:
         options["export_side_data"] = "venc_params"
     if skip_deblock:

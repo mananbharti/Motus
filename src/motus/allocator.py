@@ -57,6 +57,8 @@ import numpy.typing as npt
 F64 = npt.NDArray[np.float64]
 BOOL = npt.NDArray[np.bool_]
 
+MOST_PIECES = 100_000  # of one segment; at a minute each, those of 69 days
+
 
 @dataclass(frozen=True)
 class AllocatorConfig:
@@ -153,16 +155,16 @@ def segment_bounds(
     for i in cand:  # merge boundaries closer than merge_s, keeping the earlier one
         if t[i] - t[starts[-1]] >= config.merge_s:
             starts.append(int(i))
-    # force-split segments longer than max_segment_s into equal pieces
-    out: list[int] = []
-    edges = [*starts, n]
-    for a, b in itertools.pairwise(edges):
-        out.append(a)
+    # force-split segments longer than max_segment_s into equal pieces, of which more than
+    # there are frames would do nothing: the times are only what the file says
+    out = [np.asarray(starts)]
+    for a, b in itertools.pairwise([*starts, n]):
         span = t[b - 1] - t[a]
-        pieces = math.ceil(span / config.max_segment_s) if span > config.max_segment_s else 1
-        for k in range(1, pieces):
-            out.append(int(np.searchsorted(t, t[a] + span * k / pieces)))
-    return np.unique(np.asarray(out, dtype=np.int64))
+        if span > config.max_segment_s:
+            pieces = min(math.ceil(span / config.max_segment_s), MOST_PIECES)
+            at = t[a] + span * np.arange(1, pieces) / pieces
+            out.append(np.unique(np.searchsorted(t, at)))
+    return np.unique(np.concatenate(out))
 
 
 def _merge_to(starts: list[int], mass: list[float], k: int) -> tuple[list[int], list[float]]:

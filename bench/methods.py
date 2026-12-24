@@ -44,9 +44,11 @@ import numpy as np
 from bench import external, native
 from bench.tasks import Question
 from motus import asr as speech
+from motus import errors
 from motus.allocator import AllocatorConfig
 from motus.frames import fit
 from motus.index import VideoIndex, index_video, video_id
+from motus.media import DECODE, open_media
 from motus.packets import read_tier0
 from motus.probe import probe
 from motus.scout import Scout
@@ -94,7 +96,10 @@ def spread(candidates: list[float], n: int, duration: float) -> list[float]:
 
 def _duration(path: Path) -> float:
     info = probe(path)
-    return float(info.video.duration_s or info.duration_s)
+    seconds = float(info.video.duration_s or info.duration_s)
+    if seconds > external.LONGEST_S:
+        raise errors.unreadable(str(path), "it claims to last for more than a day")
+    return seconds
 
 
 AGAIN = "-again"
@@ -311,9 +316,10 @@ class Scene(Scanned):
 
     def scan(self, path: Path) -> list[float]:
         out: list[float] = []
-        with av.open(str(path)) as c:
+        with open_media(path) as c:
             vs = c.streams.video[0]
             vs.codec_context.thread_type = "AUTO"
+            vs.codec_context.options = dict(DECODE)
             origin = _origin(c)
             graph = av.filter.Graph()
             src = graph.add_buffer(template=vs)
@@ -360,6 +366,8 @@ def differs(cur: np.ndarray, ref: np.ndarray, band: int = 16) -> bool:
     Works down the picture ``band`` grid rows at a time and stops as soon as the answer is
     known, which on moving pictures is almost at once.
     """
+    if cur.shape != ref.shape:  # a video may change its size on the way
+        return True
     h, w = cur.shape
     h4, w4 = h // 4, w // 4
     if h4 < 2 or w4 < 4:
@@ -387,9 +395,10 @@ class Mpdecimate(Scanned):
     def scan(self, path: Path) -> list[float]:
         kept: list[float] = []
         ref: list[np.ndarray] | None = None
-        with av.open(str(path)) as c:
+        with open_media(path) as c:
             vs = c.streams.video[0]
             vs.codec_context.thread_type = "AUTO"
+            vs.codec_context.options = dict(DECODE)
             origin = _origin(c)
             for frame in c.decode(vs):
                 if frame.pts is None:
@@ -733,7 +742,7 @@ def check_asr(chosen: list[Method], models: Path) -> None:
             "uv pip install --offline --no-index --find-links models/wheels faster-whisper"
         )
     for name in needs:
-        if not Path(speech.model_path(name)).is_dir():
+        if speech.local_model(name) is None:
             raise SystemExit(
                 f"no local Whisper model {name!r} under $MOTUS_WHISPER_DIR: "
                 f"python -m bench.data fetch --only whisper-{name}"

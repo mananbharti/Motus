@@ -291,6 +291,9 @@ def build(split: str, root: Path, models: Path, jobs: int) -> Path:
 
     if shutil.which("espeak-ng") is None:
         raise SystemExit("espeak-ng is needed for the voices")
+    whisper = models / "whisper-base"
+    if not (whisper / "model.bin").is_file():
+        raise SystemExit(f"no {whisper} yet: python -m bench.data fetch --only whisper-base")
     folder = root / "talks"
     for d in ("videos", "parts", "subtitles"):
         (folder / d).mkdir(parents=True, exist_ok=True)
@@ -309,7 +312,7 @@ def build(split: str, root: Path, models: Path, jobs: int) -> Path:
         if out.is_file():
             continue
         path = str(folder / "videos" / s.file)
-        heard = transcribe(path, str(models / "whisper-base"), language="en", threads=4)
+        heard = transcribe(path, str(whisper), language="en", threads=4)
         assert heard is not None
         out.write_text(srt(heard.cues))
         log.info("heard %s: %d cues", s.name, len(heard.cues))

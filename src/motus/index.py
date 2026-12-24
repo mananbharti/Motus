@@ -6,17 +6,18 @@
     <cache>/<video_id>/thumbs.npz    the thumbnails looked at so far
     <cache>/<video_id>/frames/       extracted frames, written on first request
 
-``video_id`` hashes the file's size, its first and last MiB and 16 samples between them: the
-same file under another name reuses its index, an edited file gets a new one, and identifying a
-multi-gigabyte file reads about 3 MB. An index written by another ``INDEX_VERSION`` is rebuilt.
-A "full" index (motion vectors) also serves "fast" requests; not the other way round.
+``video_id`` hashes the file's size, its first and last MiB and 16 samples between them, so that
+identifying a multi-gigabyte file reads about 3 MB. A file that was moved or renamed keeps its
+index. An index is made anew when the file was changed since, by its time of change, since a
+small change can miss all the samples, or when another ``INDEX_VERSION`` wrote it. A "full" index
+(motion vectors) also serves "fast" requests; not the other way round.
 
-Cache location: ``cache=`` argument, else ``$MOTUS_CACHE``, else ``$XDG_CACHE_HOME/motus``,
-else ``~/.cache/motus``.
+For the cache's location see :mod:`motus.cache`.
 """
 
 from __future__ import annotations
 
+import filecmp
 import hashlib
 import json
 import os
@@ -37,8 +38,10 @@ import numpy.typing as npt
 from motus import __version__, errors
 from motus import asr as speech
 from motus.allocator import Allocation, AllocatorConfig, Frame
-from motus.audio import ChangePoint, dedupe
-from motus.frames import WORKERS, extract
+from motus.audio import ChangePoint, clearest_first, dedupe
+from motus.cache import cache_root, private_folder
+from motus.fetch import forget
+from motus.frames import WORKERS, ExtractedFrame, extract, extract_each
 from motus.looks import Looks, at, commonness, read_looks
 from motus.packets import VideoPackets, read_tier0
 from motus.pipeline import Detail, analyse, choose
@@ -51,21 +54,14 @@ INDEX_VERSION = 2  # 2: per-frame spatial detail in signals.npz
 HEAD = TAIL = 1 << 20
 SAMPLE = 64 << 10
 SAMPLES = 16
-_ID = re.compile(r"^[0-9a-f]{16}$")
+CLOCK_S = 2.0  # file systems keep times to within this
+CHANGES = 8  # listed for each segment of the overview
+_ID = re.compile(r"[0-9a-f]{16}")
 
 F64 = npt.NDArray[np.float64]
 BOOL = npt.NDArray[np.bool_]
 I64 = npt.NDArray[np.int64]
 U8 = npt.NDArray[np.uint8]
-
-
-def cache_root(cache: str | Path | None = None) -> Path:
-    if cache is not None:
-        return Path(cache).expanduser()
-    if env := os.environ.get("MOTUS_CACHE"):
-        return Path(env).expanduser()
-    xdg = os.environ.get("XDG_CACHE_HOME")
-    return (Path(xdg) if xdg else Path.home() / ".cache") / "motus"
 
 
 def video_id(path: Path) -> str:
@@ -194,7 +190,13 @@ class VideoIndex:
     def _video(self) -> Path:
         if not self.source.is_file():
             raise errors.source_missing(str(self.source), self.video_id)
+        if not self.describes(self.source):
+            raise errors.source_changed(str(self.source), self.video_id)
         return self.source
+
+    def describes(self, video: Path) -> bool:
+        """Whether ``video``, which has this index's id, is as it was when it was indexed."""
+        return abs(video.stat().st_mtime - float(self.meta["source"]["mtime"])) <= CLOCK_S
 
     def packet_bytes(self) -> F64:
         """The size of every frame's packet."""
@@ -219,7 +221,7 @@ class VideoIndex:
             except (OSError, ValueError, KeyError):
                 pass  # damaged: read them again
         looks = read_looks(self._video(), self.t[self.key & ~self.hidden])
-        self.root.mkdir(parents=True, exist_ok=True)
+        private_folder(self.root)
         _save_arrays(f, t=looks.t, thumbs=looks.thumbs, seconds=np.array(looks.elapsed_s))
         return looks
 
@@ -239,12 +241,13 @@ class VideoIndex:
         paths = [folder / f"{round(f.t * 1000):010d}_{f.tier}.jpg" for f in frames]
         todo = [(f, p) for f, p in zip(frames, paths, strict=True) if not p.exists()]
         if todo:
-            if not self.source.is_file():
-                raise errors.source_missing(str(self.source), self.video_id)
-            folder.mkdir(parents=True, exist_ok=True)
-            images = extract(self.source, [(f.t, f.tier) for f, _ in todo], workers=workers)
-            for (_, p), img in zip(todo, images, strict=True):
-                _write_atomic(p, img.encode("JPEG", quality=quality))
+            video = self._video()
+            private_folder(folder)
+
+            def keep(k: int, image: ExtractedFrame) -> None:
+                _write_atomic(todo[k][1], image.encode("JPEG", quality=quality))
+
+            extract_each(video, [(f.t, f.tier) for f, _ in todo], keep, workers=workers)
         return paths
 
     def summary(self) -> dict[str, Any]:
@@ -267,12 +270,16 @@ class VideoIndex:
         points = self.change_points
         table = []
         for s in alloc.segments:
+            changes = [c for c in points if s.t0 <= c.t <= s.t1 + 1e-6]
+            shown = sorted(clearest_first(changes)[:CHANGES], key=lambda c: c.t)
             row: dict[str, Any] = {
                 "t0": round(s.t0, 2),
                 "t1": round(s.t1, 2),
                 "activity_share": round(s.mass / total, 3),
-                "changes": [[round(c.t, 2), c.kind] for c in points if s.t0 <= c.t <= s.t1 + 1e-6],
+                "changes": [[round(c.t, 2), c.kind] for c in shown],
             }
+            if len(changes) > CHANGES:
+                row["more_changes"] = len(changes) - CHANGES
             if self.transcript is not None:
                 text = self.transcript.text(s.t0, s.t1 + 1e-6)
                 row["speech"] = text if len(text) <= 240 else text[:237].rsplit(" ", 1)[0] + "..."
@@ -295,7 +302,12 @@ class VideoIndex:
             else f"{audio['codec']}, sound {audio['active_fraction']:.0%} of the time",
             "transcript": None
             if tr is None
-            else f"{tr.source} ({tr.origin}), {len(tr.cues)} cues, language {tr.language}",
+            else {
+                "source": tr.source,
+                "origin": tr.origin,
+                "cues": len(tr.cues),
+                "language": tr.language,
+            },
             "segments": table,
             "novelty_peaks_s": sorted(round(p, 2) for p in peaks),
             "notes": m.get("notes", []),
@@ -326,7 +338,7 @@ def _thumbnails(
         have, thumbs = have[order], thumbs[order]
         if timed:
             spent += time.perf_counter() - start
-        root.mkdir(parents=True, exist_ok=True)
+        private_folder(root)
         _save_arrays(f, frame=have, thumbs=thumbs, seconds=np.array(spent))
     return thumbs[np.searchsorted(have, frames)], spent
 
@@ -373,7 +385,7 @@ def _save_arrays(path: Path, **arrays: npt.NDArray[Any]) -> None:
 
 
 def _save(ix: VideoIndex) -> None:
-    ix.root.mkdir(parents=True, exist_ok=True)
+    private_folder(ix.root)
     arrays = {k: getattr(ix, k) for k in ("t", "novelty", "spatial", "key", "hidden", "bytes")}
     _save_arrays(ix.root / "signals.npz", **{k: v for k, v in arrays.items() if v is not None})
     _write_atomic(ix.root / "index.json", (json.dumps(ix.meta, indent=1) + "\n").encode())
@@ -384,6 +396,13 @@ def _set_transcript(ix: VideoIndex, transcript: Transcript | None) -> None:
     ix.meta["transcript"] = transcript.to_json() if transcript is not None else None
     shifts = semantic_shifts(transcript) if transcript is not None else []
     ix.meta["semantic_shifts"] = _rows(shifts)
+
+
+def _is_copy(ix: VideoIndex, video: Path) -> bool:
+    """Whether ``video`` holds what the indexed file holds, which has to be there still, and as it
+    was. Their ids are equal, but of a large file that covers only parts."""
+    source = ix.source
+    return source.is_file() and ix.describes(source) and filecmp.cmp(source, video, shallow=False)
 
 
 def _heard(ix: VideoIndex, model: str) -> bool:
@@ -438,12 +457,18 @@ def index_video(
     vid = video_id(p)
     root = cache_root(cache) / vid
     old = None if force else _load(root, vid)
+    if old is not None and not (old.describes(p) or _is_copy(old, p)):
+        old = None
+    if old is None and (root / "index.json").exists():
+        shutil.rmtree(root, ignore_errors=True)  # the frames in it are of another file
     if old is not None and (old.detail == "full" or detail == "fast"):
         ix = old
         changed = False
-        if ix.meta["source"]["path"] != str(p):  # moved or renamed: same content
-            ix.meta["source"]["path"] = str(p)
+        if ix.meta["source"]["path"] != str(p):  # moved, renamed or copied: same content
+            ix.meta["source"] |= {"path": str(p), "mtime": p.stat().st_mtime}
             changed = True
+            if ix.transcript is not None and ix.transcript.source == "sidecar":
+                _set_transcript(ix, load_transcript(p))  # what lay beside it there may not here
         if subtitles is not None and (
             ix.transcript is None or ix.transcript.origin != str(Path(subtitles))
         ):
@@ -536,7 +561,7 @@ def index_video(
 
 
 def load_index(vid: str, cache: str | Path | None = None) -> VideoIndex:
-    if not _ID.match(vid):
+    if not _ID.fullmatch(vid):
         raise errors.invalid_argument("video_id", "expected 16 lowercase hex characters")
     ix = _load(cache_root(cache) / vid, vid)
     if ix is None:
@@ -548,7 +573,7 @@ def list_indices(cache: str | Path | None = None) -> list[dict[str, Any]]:
     root = cache_root(cache)
     out = []
     for d in sorted(root.iterdir()) if root.is_dir() else []:
-        if _ID.match(d.name) and (ix := _load(d, d.name)) is not None:
+        if _ID.fullmatch(d.name) and (ix := _load(d, d.name)) is not None:
             row = ix.summary()
             row["cache_bytes"] = sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
             out.append(row)
@@ -556,10 +581,14 @@ def list_indices(cache: str | Path | None = None) -> list[dict[str, Any]]:
 
 
 def delete_index(vid: str, cache: str | Path | None = None) -> bool:
-    if not _ID.match(vid):
+    """Delete an index with its frames, and the video if MOTUS downloaded it itself."""
+    if not _ID.fullmatch(vid):
         raise errors.invalid_argument("video_id", "expected 16 lowercase hex characters")
-    d = cache_root(cache) / vid
-    if not d.is_dir():
+    root = cache_root(cache)
+    if not (root / vid).is_dir():
         return False
-    shutil.rmtree(d)
+    ix = _load(root / vid, vid)
+    shutil.rmtree(root / vid)
+    if ix is not None:
+        forget(ix.source, root)
     return True

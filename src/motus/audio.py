@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import math
 import time
+from bisect import bisect_left
 from collections import deque
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -33,6 +34,7 @@ import numpy as np
 import numpy.typing as npt
 
 from motus import errors
+from motus.media import DECODE_SOUND, SOUND_S, decoded, open_media
 
 F32 = npt.NDArray[np.float32]
 F64 = npt.NDArray[np.float64]
@@ -47,6 +49,7 @@ COARSE = 10  # hops per coarse step (0.1 s), the resolution of change detection
 CENTER = WIN / 2 / SR  # a hop's time is the centre of its window
 SILENT_DB = -90.0
 STRAY_S = 0.02  # a frame this far from where the last one ended starts a new piece
+FRAME_S = 600.0  # the most that one frame may hold; it is resampled in one go
 KINDS = ("pause_end", "acoustic_change", "sound_event")
 
 
@@ -147,6 +150,7 @@ class _Features:
         self.total = 0
         self.lead = 0  # 1 once a block is out: the next one starts a hop early, for its flux
         self.held: list[F32] = []  # samples that do not fill a block yet
+        self.waiting = 0  # how many
         self.done: list[tuple[F32, F32, F32]] = []
         self.busy: deque[Future[tuple[F32, F32, F32]]] = deque()
         self.workers = max(1, workers)
@@ -154,14 +158,15 @@ class _Features:
 
     def push(self, x: F32) -> None:
         self.held.append(x)
+        self.waiting += x.size
         self.total += x.size
-        if sum(h.size for h in self.held) < self._need():
+        if self.waiting < self._need():
             return
         buf = np.concatenate(self.held)
         while buf.size >= (need := self._need()):
             self._start(buf[:need], self.block)
             buf = buf[need - WIN :]  # the last hop of this block leads the next one
-        self.held = [buf]
+        self.held, self.waiting = [buf], buf.size
 
     def _need(self) -> int:
         return (self.lead + self.block - 1) * HOP + WIN
@@ -326,8 +331,11 @@ def _sound_events(flux: F32, active: BOOL, config: AudioConfig) -> list[tuple[in
     r = max(1, round(config.event_context_s / (COARSE * HOP / SR)))
     padded = np.pad(peak, r, mode="reflect") if groups > r else np.pad(peak, r, mode="edge")
     view = np.lib.stride_tricks.sliding_window_view(padded, 2 * r + 1)[:groups]
-    med = np.median(view, axis=1)
-    mad = np.median(np.abs(view - med[:, None]), axis=1) * 1.4826
+    med, mad = np.empty(groups), np.empty(groups)
+    for a in range(0, groups, 10_000):  # the windows of a whole day would take gigabytes
+        part = slice(a, a + 10_000)
+        med[part] = np.median(view[part], axis=1)
+        mad[part] = np.median(np.abs(view[part] - med[part, None]), axis=1) * 1.4826
     floor = max(float(np.median(mad)), 0.05)  # steady sound: do not divide by ~0
     z = (peak - med) / np.maximum(mad, floor)
     z[~active[peak_at]] = -np.inf
@@ -335,15 +343,25 @@ def _sound_events(flux: F32, active: BOOL, config: AudioConfig) -> list[tuple[in
     return [(int(peak_at[k]), float(z[k])) for k in _nms(z, config.event_z, radius)]
 
 
-def dedupe(points: list[ChangePoint], window: float) -> list[ChangePoint]:
-    """Within ``window`` seconds keep one point: the earliest kind in KINDS (others, such as
-    semantic shifts, after them), then the strongest."""
+def insert_apart(times: list[float], t: float, window: float) -> bool:
+    """Add ``t`` to the ascending ``times`` unless one of them is less than ``window`` away."""
+    i = bisect_left(times, t)
+    if (i > 0 and t - times[i - 1] < window) or (i < len(times) and times[i] - t < window):
+        return False
+    times.insert(i, t)
+    return True
+
+
+def clearest_first(points: list[ChangePoint]) -> list[ChangePoint]:
+    """By kind as in KINDS (others, such as semantic shifts, after them), then by strength."""
     rank = {k: i for i, k in enumerate(KINDS)}
-    order = sorted(points, key=lambda c: (rank.get(c.kind, len(KINDS)), -c.strength, c.t))
-    kept: list[ChangePoint] = []
-    for c in order:
-        if all(abs(c.t - k.t) >= window for k in kept):
-            kept.append(c)
+    return sorted(points, key=lambda c: (rank.get(c.kind, len(KINDS)), -c.strength, c.t))
+
+
+def dedupe(points: list[ChangePoint], window: float) -> list[ChangePoint]:
+    """Within ``window`` seconds keep one point, the clearest."""
+    times: list[float] = []
+    kept = [c for c in clearest_first(points) if insert_apart(times, c.t, window)]
     return sorted(kept, key=lambda c: c.t)
 
 
@@ -374,7 +392,8 @@ def _decoded(
     origin: float,
     max_seconds: float | None,
 ) -> Iterator[tuple[float, F32]]:
-    """(start time, samples) of 16 kHz mono float32 audio, gaps filled with silence.
+    """(start time, samples) of 16 kHz mono float32 audio, gaps filled with silence, up to
+    ``SOUND_S`` in all: how long the sound goes on is only what the file says, whatever its size.
 
     It comes in pieces of a second, because handing over every few milliseconds on their own
     took longer than decoding them. A piece has one time, so none may reach across a gap."""
@@ -386,6 +405,8 @@ def _decoded(
     rs = resampler()
     start: float | None = None
     written = 0
+    # a second more than asked for, so that nothing at the end lacks what follows it
+    most = round((SOUND_S if max_seconds is None else min(SOUND_S, max_seconds + 1)) * SR)
     due: float | None = None  # when the next frame should start
 
     def place(frame: av.AudioFrame) -> Iterator[tuple[float, F32]]:
@@ -399,15 +420,21 @@ def _decoded(
             start = t
         offset = round((t - start) * SR)
         if offset > written + SR // 20:  # a gap of more than 50 ms: silence
-            yield start + written / SR, np.zeros(offset - written, dtype=np.float32)
-            written = offset
+            while written < min(offset, most):  # a minute at a time
+                n = min(offset - written, 60 * SR)
+                yield start + written / SR, np.zeros(n, dtype=np.float32)
+                written += n
         elif offset < written - SR // 20:  # overlap: drop what was already written
             x = x[written - offset :]
-        if x.size:
+        if x.size and written < most:
             yield start + written / SR, x
             written += x.size
 
-    for frame in container.decode(stream):
+    stream.codec_context.options = dict(DECODE_SOUND)
+    for frame in decoded(container, stream, container.name):
+        if frame.samples > FRAME_S * frame.sample_rate:
+            why = f"{frame.samples} samples in one piece of sound, at {frame.sample_rate} a second"
+            raise errors.unreadable(container.name, why)
         if frame.time is not None:
             if due is not None and abs(frame.time - due) > STRAY_S:
                 for out in rs.resample(None):
@@ -416,7 +443,7 @@ def _decoded(
             due = (frame.time if due is None else due) + frame.samples / frame.sample_rate
         for out in rs.resample(frame):
             yield from place(out)
-        if max_seconds is not None and written >= max_seconds * SR:
+        if written >= most or (max_seconds is not None and written >= max_seconds * SR):
             return
     for out in rs.resample(None):
         yield from place(out)
@@ -432,18 +459,11 @@ def read_audio(
     """Audio signals for the first audio stream of ``path``; ``None`` when it has none.
 
     A stream that fails part-way keeps what was decoded and says so in ``notes``."""
-    p = Path(path)
-    if not p.is_file():
-        raise errors.input_not_found(str(p))
     start = time.perf_counter()
     notes: list[str] = []
     feats = _Features(workers=workers)
     t0: float | None = None
-    try:
-        container = av.open(str(p))
-    except av.FFmpegError as e:
-        raise errors.unreadable(str(p), str(e)) from e
-    with container:
+    with open_media(path) as container:
         if not container.streams.audio:
             return None
         stream = container.streams.audio[0]
@@ -454,8 +474,11 @@ def read_audio(
                 if t0 is None:
                     t0 = t
                 feats.push(x)
-        except av.FFmpegError as e:
-            notes.append(f"audio decoding stopped at {feats.total / SR:.1f} s: {e}")
+        except (av.FFmpegError, errors.MotusError) as e:
+            why = e.message if isinstance(e, errors.MotusError) else e
+            notes.append(f"audio decoding stopped at {feats.total / SR:.1f} s: {why}")
+        if feats.total >= SOUND_S * SR:
+            notes.append(f"sound after the first {SOUND_S / 3600:.0f} hours is left out")
         feats.finish()
         codec, rate = cc.name, int(cc.sample_rate or 0)
         channels = int(getattr(cc, "channels", 0) or 0)

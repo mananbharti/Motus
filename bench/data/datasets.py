@@ -1,7 +1,8 @@
 """Benchmark subsets: deterministic selection, dev/test splits and fetching.
 
 Selection rules are fixed here, before any method is run, and the resulting splits are written
-to ``bench/splits/`` and committed. Dataset revisions are pinned to Hugging Face commit hashes.
+to ``bench/splits/`` and committed. Dataset revisions are pinned to Hugging Face commit hashes, and
+every file to its SHA-256 (``cd data && sha256sum -c ../bench/splits/downloads_v1.sha256``).
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +24,20 @@ from bench.data.remote import IntegrityError, ZipMember, download, extract_membe
 log = logging.getLogger("bench.data")
 
 SPLITS_DIR = Path(__file__).resolve().parents[1] / "splits"
+CHECKSUMS = SPLITS_DIR / "downloads_v1.sha256"
+
+
+@cache
+def checksums() -> dict[str, str]:
+    """SHA-256 by the file's place under ``data/``."""
+    return {name: h for h, name in (x.split("  ", 1) for x in CHECKSUMS.read_text().splitlines())}
+
+
+def checksum(name: str) -> str:
+    """A file that is not on the list is not downloaded."""
+    if name not in checksums():
+        raise KeyError(f"{name}: no checksum in {CHECKSUMS.name}")
+    return checksums()[name]
 
 
 @dataclass(frozen=True)
@@ -58,7 +74,7 @@ def load_annotations(ds: Dataset, root: Path) -> Any:  # a pandas DataFrame
     import pandas as pd
 
     path = root / ds.name / "annotations.parquet"
-    download(ds.url(ds.annotations), path)
+    download(ds.url(ds.annotations), path, checksum(f"{ds.name}/annotations.parquet"))
     return pd.read_parquet(path)
 
 
@@ -142,7 +158,9 @@ def fetch_videos(ds: Dataset, root: Path, ids: list[str], workers: int = 2) -> N
 
     def one(vid: str) -> int:
         m = index[vid]
-        return extract_member(ds.url(m.archive), m, videos / Path(m.name).name)
+        name = Path(m.name).name
+        sha256 = checksum(f"{ds.name}/videos/{name}")
+        return extract_member(ds.url(m.archive), m, videos / name, sha256)
 
     failures: list[str] = []
     with ThreadPoolExecutor(workers) as ex:
@@ -179,7 +197,8 @@ def fetch_videos(ds: Dataset, root: Path, ids: list[str], workers: int = 2) -> N
 def fetch_videomme_subtitles(root: Path) -> None:
     archive = root / "videomme" / "subtitle.zip"
     out = root / "videomme" / "subtitles"
-    if download(VIDEOMME.url(VIDEOMME_SUBTITLES), archive) or not out.exists():
+    sha256 = checksum("videomme/subtitle.zip")
+    if download(VIDEOMME.url(VIDEOMME_SUBTITLES), archive, sha256) or not out.exists():
         with zipfile.ZipFile(archive) as z:
             z.extractall(out)
 

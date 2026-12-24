@@ -19,6 +19,7 @@ import argparse
 import itertools
 import json
 import logging
+import os
 import signal
 import sys
 from collections.abc import Iterator
@@ -162,10 +163,11 @@ def main(argv: list[str] | None = None) -> None:
     (out / "run.json").write_text(json.dumps(meta, indent=1) + "\n")
     picker = Motus("motus-fast", a.cache, detail="fast")
     if a.server_url:
-        run(Client(a.server_url), questions, picker, a.slices, out / "rows.jsonl")
+        client = Client(a.server_url, key=os.environ.get("LLAMA_API_KEY"))
+        run(client, questions, picker, a.slices, out / "rows.jsonl")
         return
     with Server(BACKENDS[a.backend], a.models, out / "server.log") as server:
-        client = Client(server.url)
+        client = server.client()
         _warm_up(client, 1)
         run(client, questions, picker, a.slices, out / "rows.jsonl")
 

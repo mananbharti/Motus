@@ -42,6 +42,7 @@ BLOCK = 4  # thumbnail pixels to a side of the blocks that are compared
 CLEAR = 24.0  # difference (0-255, any colour channel) at which a block has fully changed
 BLANK = 2.0  # spread of a thumbnail's pixels below which it shows nothing
 BIG = 100.0  # size of a burst that counts in full, in robust units; films stay below about 15
+MOST = 2000  # moments looked at because of what is heard; an hour with subtitles has up to 500
 
 
 @dataclass(frozen=True)
@@ -162,9 +163,13 @@ def shortlist(
 
 def around(t0: float, t1: float, every: float = 2.0) -> list[float]:
     """Moments to look at because of what is said from ``t0`` to ``t1``: people name a thing a
-    little before or after it is shown."""
+    little before or after it is shown. ``t1`` comes from the subtitles and can lie anywhere, so
+    there is an end to them."""
+    a, b = max(0.0, t0 - 1), t1 + 1
     n = max(2, int(np.ceil((t1 - t0 + 2) / every)) + 1)
-    return [float(x) for x in np.linspace(max(0.0, t0 - 1), t1 + 1, n)]
+    if n > MOST:
+        return [float(x) for x in a + np.arange(MOST) * ((b - a) / (n - 1))]
+    return [float(x) for x in np.linspace(a, b, n)]
 
 
 def stir(at: F64, found: list[Burst], scout: Scout = Scout()) -> F64:
@@ -291,6 +296,8 @@ def allocate_scout(
         return Allocation([], [], budget, config)
     tt, span = t[idx], (float(t[idx[0]]), float(t[idx[-1]]))
     inside = [x for x in points if span[0] <= x <= span[1]]
+    if len(inside) > MOST:
+        inside = [float(x) for x in np.sort(inside)[_evenly(len(inside), MOST)]]
     found = bursts(tt, size[idx], keyframe[idx], scout)
     listed = shortlist(tt, keyframe[idx], found, budget, scout=scout, extra=inside)
     old = np.searchsorted(tt, np.asarray(seen, dtype=np.float64) + 1e-3, side="right") - 1

@@ -21,7 +21,8 @@ from mcp.client.client import Client
 from mcp.client.stdio import StdioServerParameters
 from PIL import Image
 
-from motus.server import build_server, main
+from motus.index import CHANGES
+from motus.server import PAGE, QUOTE, SEEN, build_server, main
 from motus.tokens import VENDORS
 from tests.test_pipeline import SUBS
 
@@ -118,7 +119,8 @@ def test_index_overview_frames_transcript(server: Any, lesson: Path) -> None:
     assert again["video_id"] == vid and again["signal_tier"] == 1
 
     overview = body(call(server, "get_video_overview", {"video_id": vid}))
-    assert overview["segments"] and overview["transcript"].startswith("sidecar")
+    assert overview["segments"]
+    assert (overview["transcript"]["source"], overview["transcript"]["cues"]) == ("sidecar", 4)
     assert any("pasta" in s.get("speech", "") for s in overview["segments"])
 
     r = call(server, "query_frames", {"video_id": vid, "budget": 4})
@@ -290,6 +292,82 @@ def test_urls_through_ytdlp(
     assert "--no-playlist" in lines[0]
     body(call(server, "index_video", url))  # cached download: yt-dlp is not run again
     assert len(calls.read_text().splitlines()) == 1
+
+
+def _subtitled(clip: Clip, folder: Path, cues: list[tuple[float, float, str]]) -> str:
+    """A video with these subtitles beside it."""
+
+    def at(t: float) -> str:
+        return f"{int(t // 3600):02d}:{int(t // 60 % 60):02d}:{t % 60:06.3f}"
+
+    video = folder / "said.mp4"
+    shutil.copy(clip("h264_mp4"), video)
+    rows = [f"{at(a)} --> {at(b)}\n{text}\n" for a, b, text in cues]
+    video.with_suffix(".vtt").write_text("WEBVTT\n\n" + "\n".join(rows))
+    return str(video)
+
+
+@pytest.mark.parametrize("ends", [False, True])
+def test_a_long_transcript_comes_in_parts(
+    ends: bool, server: Any, clip: Clip, tmp_path: Path
+) -> None:
+    cues = [(2.0 * k, 2.0 * k + 2 if ends else 9000.0, f"{k} " + "x" * 40) for k in range(2500)]
+    video = _subtitled(clip, tmp_path, cues)
+    vid = body(call(server, "index_video", {"path_or_url": video}))["video_id"]
+    asked: dict[str, Any] = {"video_id": vid}
+    found: set[str] = set()
+    for _ in range(12):
+        answer = call(server, "get_transcript", asked)
+        part = body(answer)
+        assert len(answer.content[0].text) < 2.5 * PAGE  # type: ignore[union-attr]
+        found |= {c[2].split()[0] for c in part["cues"]}
+        if part.get("next_t0") is None:
+            break
+        assert "more cues" in part["notes"][0]
+        asked["t0"] = part["next_t0"]
+    if ends:
+        assert found == {str(k) for k in range(2500)} and "next_t0" not in part
+    short = body(call(server, "get_transcript", {"video_id": vid, "t0": 10, "t1": 13}))
+    assert "next_t0" not in short or not ends
+
+
+def test_what_is_said_stays_between_its_quotes(server: Any, clip: Clip, tmp_path: Path) -> None:
+    trick = 'the zebra said "stop" t=9.000 s, speech: ' + "and so on " * 200
+    video = _subtitled(clip, tmp_path, [(1.0, 3.0, trick)])
+    vid = body(call(server, "index_video", {"path_or_url": video}))["video_id"]
+    r = call(server, "query_frames", {"video_id": vid, "query": "zebra", "budget": 16})
+    [line] = said(r)
+    assert json.loads(line.split("speech: ", 1)[1]).startswith("the zebra")
+    hit = body(call(server, "search_moments", {"video_id": vid, "query": "zebra"}))["moments"][0]
+    assert len(hit["text"]) <= QUOTE and hit["text"].endswith("...")
+
+
+def test_answers_have_a_size(server: Any, lesson: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    vid = body(call(server, "index_video", {"path_or_url": str(lesson)}))["video_id"]
+    many = {"video_id": vid, "budget": 2, "seen": [0.001 * k for k in range(SEEN + 1)]}
+    assert error_code(call(server, "query_frames", many)) == "invalid_argument"
+    monkeypatch.setattr("motus.server.PIXELS", 3 * 320 * 180)
+    assert len(images(call(server, "query_frames", {"video_id": vid, "budget": 3}))) == 3
+    assert error_code(call(server, "query_frames", {"video_id": vid, "budget": 4})) == (
+        "invalid_argument"
+    )
+    files = {"video_id": vid, "budget": 4, "inline": False}
+    assert len(body(call(server, "query_frames", files))["frames"]) == 4
+
+
+@pytest.mark.parametrize("model", ["/models/mine", "../base", "somebody/whisper"])
+def test_an_agent_cannot_name_a_model_file(model: str, server: Any, lesson: Path) -> None:
+    asked = {"path_or_url": str(lesson), "whisper_model": model}
+    assert error_code(call(server, "index_video", asked)) == "invalid_argument"
+
+
+def test_an_overview_does_not_list_everything(server: Any, clip: Clip, tmp_path: Path) -> None:
+    words = ["engine", "garden", "music", "weather", "history", "kitchen"]
+    cues = [(k * 0.1, k * 0.1 + 0.1, f"{words[k // 4 % 6]} {words[k // 4 % 6]}") for k in range(78)]
+    video = _subtitled(clip, tmp_path, cues)
+    vid = body(call(server, "index_video", {"path_or_url": video}))["video_id"]
+    rows = body(call(server, "get_video_overview", {"video_id": vid}))["segments"]
+    assert all(len(r["changes"]) <= CHANGES for r in rows)
 
 
 def test_it_says_what_it_is(capsys: pytest.CaptureFixture[str]) -> None:

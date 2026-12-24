@@ -5,10 +5,9 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-import av
-
 from motus import errors
-from motus.codecs import Capabilities, _is_cover_art, static
+from motus.codecs import Capabilities, static
+from motus.media import is_cover_art, open_media
 
 
 @dataclass(frozen=True)
@@ -59,14 +58,8 @@ def _seconds(value: int | None, time_base: object) -> float:
 
 def probe(path: str | Path) -> MediaInfo:
     p = Path(path)
-    if not p.is_file():
-        raise errors.input_not_found(str(path))
-    try:
-        container = av.open(str(p))
-    except av.error.FFmpegError as e:
-        raise errors.unreadable(str(path), str(e)) from e
-    with container:
-        videos = [s for s in container.streams.video if not _is_cover_art(s)]
+    with open_media(p) as container:
+        videos = [s for s in container.streams.video if not is_cover_art(s)]
         if not videos:
             raise errors.no_video_stream(str(path))
         v = videos[0]

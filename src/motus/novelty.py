@@ -58,10 +58,10 @@ def _block_trend(t: F64, y: F64, block_s: float) -> F64:
     """Slow trend of ``y`` over time: medians of ``block_s`` blocks, linearly interpolated."""
     if y.size < 3:
         return np.full_like(y, np.median(y) if y.size else 0.0)
-    blocks = np.floor((t - t[0]) / block_s).astype(np.int64)
-    ids = np.unique(blocks)
-    centers = np.array([t[blocks == b].mean() for b in ids])
-    medians = np.array([np.median(y[blocks == b]) for b in ids])
+    blocks = np.floor((t - t[0]) / block_s)
+    cuts = np.flatnonzero(np.diff(blocks)) + 1  # times ascend, so each block is one stretch
+    centers = np.array([part.mean() for part in np.split(t, cuts)])
+    medians = np.array([np.median(part) for part in np.split(y, cuts)])
     return np.asarray(np.interp(t, centers, medians), dtype=np.float64)
 
 

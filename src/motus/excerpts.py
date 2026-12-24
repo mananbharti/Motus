@@ -10,18 +10,20 @@ printed, time stamp included.
 
 from __future__ import annotations
 
+import heapq
 import math
 import re
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import numpy as np
 
 from motus.transcript import Transcript, Window, bm25, by_sentence, tokens, windows
 
 LAG = 1.0  # a frame this soon after someone starts to speak shows what was there before, seconds
-_SOUND_TAG = re.compile(r"\[[^\]]*\]|[\u266a\u266b]")  # "[music]", notes: not speech
+ASIDE = 20_000  # characters; real subtitles come to a fifth of it
+_SOUND_TAG = re.compile(r"\[[^\[\]]*\]|[\u266a\u266b]")  # "[music]", notes: not speech
 
 
 @dataclass(frozen=True)
@@ -67,13 +69,15 @@ def _spread(n: int) -> list[int]:
     """0..n-1 so that every prefix covers the range evenly: the middle first, then the middles
     of the widest gaps left."""
     order: list[int] = []
-    gaps = [(0, n)]
+    gaps = [(-n, 0)]  # length and start: the widest first, the earlier on ties
     while gaps:
-        gaps.sort(key=lambda g: (g[0] - g[1], g[0]))  # widest first, earlier on ties
-        a, b = gaps.pop(0)
+        length, a = heapq.heappop(gaps)
+        b = a - length
         mid = (a + b) // 2
         order.append(mid)
-        gaps += [g for g in ((a, mid), (mid + 1, b)) if g[1] > g[0]]
+        for start, end in ((a, mid), (mid + 1, b)):
+            if end > start:
+                heapq.heappush(gaps, (start - end, start))
     return order
 
 
@@ -147,19 +151,33 @@ def weave(tr: Transcript, chosen: Sequence[Excerpt], times: Sequence[float]) -> 
     What is said without a pause in the choice and without a frame in between makes one line. A
     line stands before the first frame taken a moment (``LAG``) after it starts, so speech is
     next to the pictures it goes with and a reader need not match time stamps. Cues of several
-    sentences are cut between them: what is on the screen often changes there."""
+    sentences are cut between them: what is on the screen often changes there.
+
+    What others say at the same time comes along, up to four times as much and ``ASIDE``."""
     frames = sorted(times)
-    lines: list[Line] = []
-    last = -2  # the cue that ended the last line
-    for i, c in enumerate(by_sentence(tr).cues):
-        middle = (c.t0 + c.t1) / 2
-        if not c.text.strip() or not any(e.t0 <= middle <= e.t1 for e in chosen):
-            continue
-        after = bisect_left(frames, c.t0 + min(LAG, (c.t1 - c.t0) / 2))
-        words = " ".join(c.text.split())
-        if last == i - 1 and lines[-1].after == after:
-            lines[-1] = replace(lines[-1], words=f"{lines[-1].words} {words}")
+    spans: list[list[float]] = []
+    for e in sorted(chosen, key=lambda e: e.t0):
+        if spans and e.t0 <= spans[-1][1]:
+            spans[-1][1] = max(spans[-1][1], e.t1)
         else:
-            lines.append(Line(after, c.t0, words))
+            spans.append([e.t0, e.t1])
+    starts = [a for a, _ in spans]
+    room = ASIDE + 4 * sum(len(e.text) + 1 for e in chosen)
+    lines: list[tuple[int, float, list[str]]] = []
+    last = -2  # the cue that ended the last line
+    for i, c in enumerate(by_sentence(tr)):
+        middle = (c.t0 + c.t1) / 2
+        k = bisect_right(starts, middle) - 1
+        if k < 0 or middle > spans[k][1] or not c.text.strip():
+            continue
+        words = " ".join(c.text.split())
+        room -= len(words) + 1
+        if room < 0:
+            break
+        after = bisect_left(frames, c.t0 + min(LAG, (c.t1 - c.t0) / 2))
+        if last == i - 1 and lines[-1][0] == after:
+            lines[-1][2].append(words)
+        else:
+            lines.append((after, c.t0, [words]))
         last = i
-    return lines
+    return [Line(after, t, " ".join(words)) for after, t, words in lines]

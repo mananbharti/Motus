@@ -22,24 +22,34 @@ import itertools
 import math
 import re
 from collections import Counter
-from dataclasses import asdict, dataclass, field, replace
+from collections.abc import Iterator
+from contextlib import suppress
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-import av
 import numpy as np
 import numpy.typing as npt
 
 from motus import errors
-from motus.audio import ChangePoint
+from motus.audio import ChangePoint, insert_apart
+from motus.media import SUBTITLES, open_media
 
 F64 = npt.NDArray[np.float64]
+I64 = npt.NDArray[np.int64]
 
 WINDOW_S = 5.0
+CELLS = 2_000_000_000  # cues times words that semantic_shifts goes through: a day of speech has
+HELD = 16_000_000  # fewer, and of these it holds so many at once
+BLOCK = 256  # cues that it compares at a time
 TEXT_CODECS = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"}
-_TS = r"(?:\d+:)?\d{1,2}:\d{2}[,.]\d{1,3}"
+_TS = r"(?:\d{1,4}:)?\d{1,2}:\d{2}[,.]\d{1,3}"
 _CUE_TIMES = re.compile(rf"^\s*({_TS})\s*-->\s*({_TS})")
-_TAG = re.compile(r"<[^>]*>|\{\\[^}]*\}")
+# Up to the next opening bracket at most, or a line of nothing but "<" would take hours.
+_TAG = re.compile(r"<[^<>]*>|\{\\[^{}]*\}")
+_LANGUAGE = re.compile(
+    r"[a-z]{2,3}(?:[-_][a-z]{4})?(?:[-_](?:[a-z]{2}|\d{3}))?(?![a-z0-9])", re.ASCII | re.IGNORECASE
+)
 _SENTENCE_END = re.compile(r"(?<=[.!?\u3002\uff01\uff1f])\s+(?=\S)")
 _WORD = re.compile(r"[^\W_]+(?:['\u2019][^\W_]+)?")
 _STOPWORDS = """a about above after again against all also am an and any are as at be because been
@@ -66,8 +76,13 @@ class Transcript:
     cues: tuple[Cue, ...]
     source: str  # "file" | "sidecar" | "embedded" | "asr"
     origin: str  # the file, or the stream, it came from
-    language: str | None = None
+    language: str | None = None  # a tag such as "en" or "pt-BR"
     notes: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Files and file names can call anything a language: only a plain tag is kept."""
+        tag = _LANGUAGE.match(self.language or "")
+        object.__setattr__(self, "language", tag.group() if tag else None)
 
     def between(self, t0: float | None = None, t1: float | None = None) -> list[Cue]:
         """Cues overlapping ``[t0, t1)``."""
@@ -93,20 +108,19 @@ class Transcript:
         )
 
 
-def by_sentence(tr: Transcript) -> Transcript:
+def by_sentence(tr: Transcript) -> Iterator[Cue]:
     """The same words, with a cue for every sentence where a cue holds several, each timed by its
     share of the letters. Speech recognition joins sentences into cues of ten seconds and more,
     and what is on the screen often changes between two of them."""
-    out: list[Cue] = []
     for c in tr.cues:
         parts = _SENTENCE_END.split(c.text)
         each = (c.t1 - c.t0) / max(1, sum(len(p) for p in parts))
         t = c.t0
         for p in parts[:-1]:
-            out.append(Cue(t, t + each * len(p), p))
-            t = out[-1].t1
-        out.append(Cue(t, c.t1, parts[-1]) if len(parts) > 1 else c)
-    return replace(tr, cues=tuple(out))
+            end = t + each * len(p)
+            yield Cue(t, end, p)
+            t = end
+        yield Cue(t, c.t1, parts[-1]) if len(parts) > 1 else c
 
 
 def _seconds(ts: str) -> float:
@@ -117,7 +131,9 @@ def _seconds(ts: str) -> float:
 def clean(text: str) -> str:
     """Strip markup (HTML-like tags, VTT inline timestamps, ASS overrides) and entities."""
     text = _TAG.sub("", text.replace("\\N", " ").replace("\\n", " "))
-    return " ".join(html.unescape(text).split())
+    with suppress(ValueError):  # "&#" and thousands of digits: no character
+        text = html.unescape(text)
+    return " ".join(text.split())
 
 
 def parse_subtitles(text: str) -> list[Cue]:
@@ -171,6 +187,8 @@ def find_sidecar(video: Path) -> tuple[Path, str | None] | None:
 def read_subtitle_file(path: Path, source: str = "file", language: str | None = None) -> Transcript:
     if not path.is_file():
         raise errors.input_not_found(str(path))
+    if path.stat().st_size > SUBTITLES:
+        raise _too_long(path)
     raw = path.read_bytes()
     try:
         text = raw.decode("utf-8-sig")
@@ -181,13 +199,13 @@ def read_subtitle_file(path: Path, source: str = "file", language: str | None = 
     return Transcript(tuple(cues), source, str(path), language, notes)
 
 
+def _too_long(path: Path) -> errors.MotusError:
+    return errors.too_large(str(path), f"over {SUBTITLES >> 20} MB of subtitles")
+
+
 def read_embedded(video: Path) -> Transcript | None:
     """The first text subtitle stream (English preferred), or None."""
-    try:
-        container = av.open(str(video))
-    except av.FFmpegError as e:
-        raise errors.unreadable(str(video), str(e)) from e
-    with container:
+    with open_media(video) as container:
         streams = [s for s in container.streams.subtitles if s.codec_context.name in TEXT_CODECS]
         if not streams:
             return None
@@ -195,9 +213,13 @@ def read_embedded(video: Path) -> Transcript | None:
         stream = streams[0]
         origin = container.start_time / 1e6 if container.start_time is not None else 0.0
         rows: list[tuple[float, float | None, str]] = []
+        size = 0
         for pkt in container.demux(stream):
             if not pkt.size or pkt.pts is None or pkt.time_base is None:
                 continue
+            size += pkt.size + 32  # what its times would take in a file
+            if size > SUBTITLES:
+                raise _too_long(video)
             start = float(pkt.pts * pkt.time_base) - origin
             dur = float(pkt.duration * pkt.time_base) if pkt.duration else None
             parts = []
@@ -290,19 +312,36 @@ def search(tr: Transcript, query: str, top_k: int = 5, size_s: float = WINDOW_S)
 
 
 def relevance(tr: Transcript, query: str, times: F64, size_s: float = WINDOW_S) -> F64:
-    """Per time, the BM25 score of the transcript window around it against ``query``, scaled so
-    the best window is 1 (0 everywhere when nothing matches)."""
+    """Per time (ascending), the BM25 score of the transcript window around it against ``query``,
+    scaled so the best window is 1 (0 everywhere when nothing matches)."""
     ws = windows(tr, size_s)
     scores = bm25([w.words for w in ws], tokens(query))
-    out = np.zeros(times.size)
     best = float(np.max(scores)) if ws else 0.0
     if best <= 0:
-        return out
-    scores = scores / best
-    for w, s in zip(ws, scores, strict=True):
-        if s > 0:
-            span = (times >= w.t0 - 1.0) & (times < w.t1 + 1.0)  # the frames around the words
-            out[span] = np.maximum(out[span], s)
+        return np.zeros(times.size)
+    hit = np.flatnonzero(scores > 0)
+    # the frames around the words
+    start = np.searchsorted(times, np.array([ws[i].t0 for i in hit]) - 1.0)
+    end = np.searchsorted(times, np.array([ws[i].t1 for i in hit]) + 1.0)
+    return _highest(times.size, start, end, scores[hit] / best)
+
+
+def _highest(n: int, start: I64, end: I64, value: F64) -> F64:
+    """For each of ``n`` places, the largest value of the ranges ``[start, end)`` that hold it,
+    or 0. Two stretches as long as a power of two cover a range, and each of those is handed down
+    to its halves, so that a million ranges cost no more than writing them down."""
+    held = end > start
+    start, end, value = start[held], end[held], value[held]
+    power = np.frexp((end - start).astype(np.float64))[1] - 1
+    out = np.zeros(n)
+    for k in range(int(power.max(initial=0)), -1, -1):
+        # so far out[i] is for the 2 ** (k + 1) places from i on
+        half = 1 << k
+        if out.size > half:
+            out[half:] = np.maximum(out[half:], out[:-half])
+        now = power == k
+        np.maximum.at(out, start[now], value[now])
+        np.maximum.at(out, end[now] - half, value[now])
     return out
 
 
@@ -320,20 +359,14 @@ def semantic_shifts(
     climbs back on both sides. Every transcript has dips from word choice alone, so a shift is a
     dip that is an outlier among all of them: robust z (median / MAD) of at least ``depth_z``,
     kept at least ``window_s`` apart. On synthetic text, a real topic change scored 8 to 33 and
-    the deepest dip of single-topic text 1.3 to 2.0 (tests/test_transcript.py)."""
+    the deepest dip of single-topic text 1.3 to 2.0 (tests/test_transcript.py). None are looked
+    for in a transcript of more than ``CELLS``."""
     cues = [c for c in tr.cues if tokens(c.text)]
     n = len(cues)
     if n < 4:
         return []
     toks = [tokens(c.text) for c in cues]
     vocab = {w: i for i, w in enumerate(sorted({w for t in toks for w in t}))}
-    counts = np.zeros((n, len(vocab)))
-    for row, words in enumerate(toks):
-        for w, k in Counter(words).items():
-            counts[row, vocab[w]] = k
-    df = (counts > 0).sum(axis=0)
-    weighted = counts * (np.log((1 + n) / (1 + df)) + 1.0)
-    prefix = np.vstack([np.zeros(len(vocab)), np.cumsum(weighted, axis=0)])
     ntok = np.concatenate([[0], np.cumsum([len(words) for words in toks])])
     starts = np.asarray([c.t0 for c in cues])
     ends = np.maximum.accumulate(np.asarray([c.t1 for c in cues]))  # overlaps: keep it sorted
@@ -342,10 +375,9 @@ def semantic_shifts(
     lo = np.searchsorted(ends, b - window_s, side="right")
     lo = np.minimum(lo, i - 1)
     hi = np.maximum(np.searchsorted(starts, b + window_s, side="left"), i + 1)
-    left, right = prefix[i] - prefix[lo], prefix[hi] - prefix[i]
-    dot = np.multiply(left, right).sum(axis=1)  # no BLAS: see motion._wsum
-    norm = np.sqrt(np.square(left).sum(axis=1) * np.square(right).sum(axis=1))
-    sim = np.where(norm > 0, dot / np.maximum(norm, 1e-12), 0.0)
+    if n * len(vocab) > CELLS or int(np.max(hi - lo) + BLOCK) * len(vocab) > HELD:
+        return []
+    sim = _similar([Counter(vocab[w] for w in words) for words in toks], len(vocab), lo, hi)
     ok = (ntok[i] - ntok[lo] >= min_tokens) & (ntok[hi] - ntok[i] >= min_tokens)
     if ok.sum() < 3:
         return []
@@ -368,10 +400,42 @@ def semantic_shifts(
     mad = float(np.median(np.abs(dips - med))) * 1.4826
     z = (depth - med) / max(mad, 0.1 * med, 1e-3)
     out: list[ChangePoint] = []
+    kept: list[float] = []
     for k in np.argsort(-z, kind="stable"):
         if depth[k] <= 0 or z[k] < depth_z:
             break
         at = float(starts[pos[k]])
-        if all(abs(at - c.t) >= window_s for c in out):
+        if insert_apart(kept, at, window_s):
             out.append(ChangePoint(at, "semantic_shift", round(float(z[k]), 2)))
     return sorted(out, key=lambda c: c.t)
+
+
+def _similar(cues: list[Counter[int]], words: int, lo: I64, hi: I64) -> F64:
+    """For every cue but the first, the cosine similarity of the TF-IDF sums over the cues from
+    ``lo`` up to it and from it up to ``hi``. The running sums are kept only for the cues that
+    are being compared: for those of a day of speech they would fill the memory."""
+    n = len(cues)
+    df = np.zeros(words, dtype=np.int64)
+    for c in cues:
+        df[list(c)] += 1
+    weight = np.log((1 + n) / (1 + df)) + 1.0
+    sums, base = np.zeros((1, words)), 0  # sums[k]: of all cues before the cue base + k
+    since = np.minimum.accumulate(lo[::-1])[::-1]
+    sim = np.zeros(n - 1)
+    for a in range(1, n, BLOCK):
+        i = np.arange(a, min(a + BLOCK, n))
+        first, last = int(since[a - 1]), int(np.max(hi[i - 1]))
+        top = base + len(sums) - 1
+        new = np.zeros((max(0, last - top) + 1, words))
+        new[0] = sums[-1]
+        for row, c in enumerate(cues[top:last], 1):
+            new[row, list(c)] = list(c.values())
+        new[1:] *= weight
+        np.cumsum(new, axis=0, out=new)
+        sums, base = np.concatenate([sums[first - base : -1], new]), first
+        here = sums[i - base]
+        left, right = here - sums[lo[i - 1] - base], sums[hi[i - 1] - base] - here
+        dot = np.multiply(left, right).sum(axis=1)  # no BLAS: see motion._wsum
+        norm = np.sqrt(np.square(left).sum(axis=1) * np.square(right).sum(axis=1))
+        sim[i - 1] = np.where(norm > 0, dot / np.maximum(norm, 1e-12), 0.0)
+    return sim

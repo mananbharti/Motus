@@ -27,17 +27,25 @@ SRT = "1\n00:00:00,500 --> 00:00:02,000\nThe kettle is on.\n\n"
 def test_wanted_and_model_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert asr.wanted("base") and asr.wanted("small")
     assert not any(asr.wanted(x) for x in (None, "", "none", "Off", " NONE "))
-    folder = tmp_path / "my-model"
-    folder.mkdir()
-    assert asr.model_path(str(folder)) == str(folder)
-    monkeypatch.setenv("MOTUS_WHISPER_DIR", str(tmp_path))
-    assert asr.model_path("base") == "base"  # nothing there yet: downloaded by name
-    (tmp_path / "whisper-base").mkdir()
-    (tmp_path / "whisper-base" / "model.bin").write_bytes(b"")
-    (tmp_path / "small").mkdir()
-    (tmp_path / "small" / "model.bin").write_bytes(b"")
-    assert asr.model_path("base") == str(tmp_path / "whisper-base")
-    assert asr.model_path("small") == str(tmp_path / "small")
+    models = tmp_path / "models"
+    for name in ("whisper-base", "small"):
+        (models / name).mkdir(parents=True)
+        (models / name / "model.bin").write_bytes(b"")
+    assert asr.local_model(str(models / "small")) == models / "small"
+    assert asr.local_model(str(models)) is None  # a folder without a model
+    monkeypatch.chdir(models)
+    assert asr.local_model("small") is None  # a name is not a folder that happens to be here
+    assert asr.local_model("./small") == models / "small"
+    monkeypatch.setenv("MOTUS_WHISPER_DIR", str(models))
+    assert asr.local_model("base") == models / "whisper-base"
+    assert asr.local_model("small") == models / "small"
+    assert asr.local_model("medium") is None  # nothing there yet: downloaded
+
+
+@pytest.mark.parametrize("model", ["somebody/whisper-base", "./models", "basse"])
+def test_only_whisper_models_are_loaded(whisper: type[FakeWhisper], clip: Clip, model: str) -> None:
+    tr, status = asr.attempt(clip("h264_mp4"), model)
+    assert tr is None and status["status"] == "failed" and whisper.loads == []
 
 
 def test_cues_follow_the_words_on_the_container_clock(
@@ -45,8 +53,8 @@ def test_cues_follow_the_words_on_the_container_clock(
 ) -> None:
     offset = 1.5  # the soundtrack starts 1.5 s into the file
     video = synth.encode(tmp_path / "late.mp4", synth.SPECS["h264_mp4"], audio_offset_s=offset)
-    start, x = asr.samples(video) or (None, None)
-    assert start == pytest.approx(offset, abs=0.03) and x is not None and x.dtype == np.float32
+    ((start, x),) = asr.samples(video)
+    assert start == pytest.approx(offset, abs=0.03) and x.dtype == np.float32
     tr = asr.transcribe(video, "base")
     assert tr is not None and tr.source == "asr" and tr.origin == "whisper:base"
     assert tr.language == "en" and tr.notes == ("language detected: en (p=0.97)",)
@@ -63,7 +71,7 @@ def test_cues_follow_the_words_on_the_container_clock(
         "word_timestamps": True,
         "condition_on_previous_text": False,
     }
-    assert whisper.loads == [("base", "cpu", "int8", 0)]
+    assert whisper.loads == [(str(Path("/hub/base").absolute()), "cpu", "int8", 0)]
     asr.transcribe(video, "base", language="en")
     assert len(whisper.loads) == 1  # the model is loaded once per process
 

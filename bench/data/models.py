@@ -33,11 +33,6 @@ MODELS: dict[str, list[tuple[str, str]]] = {
         ("Systran/faster-whisper-base", name)
         for name in ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt")
     ],
-    # A second model family; not in the default fetch plan while bandwidth is the constraint.
-    "smolvlm2-2.2b": [
-        ("ggml-org/SmolVLM2-2.2B-Instruct-GGUF", "SmolVLM2-2.2B-Instruct-Q8_0.gguf"),
-        ("ggml-org/SmolVLM2-2.2B-Instruct-GGUF", "mmproj-SmolVLM2-2.2B-Instruct-f16.gguf"),
-    ],
 }
 
 
