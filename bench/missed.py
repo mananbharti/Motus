@@ -42,10 +42,10 @@ def fates(
         t, key, found = known[r["video"]]
         start, end = float(r["meta"]["t0"]), float(r["meta"]["t1"])
         looked = t[shortlist(t, key, found, len(r["frames"]))]
-        if any(start <= f[0] <= end for f in r["frames"]):
+        if any(start <= f[0] < end for f in r["frames"]):
             fate = SHOWN
         else:
-            fate = PASSED if bool(np.any((looked >= start) & (looked <= end))) else UNSEEN
+            fate = PASSED if bool(np.any((looked >= start) & (looked < end))) else UNSEEN
         for kind in (r["meta"]["kind"], "all"):
             out[r["budget"], kind][fate] += 1
     return out

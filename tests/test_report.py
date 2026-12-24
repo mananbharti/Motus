@@ -382,7 +382,7 @@ def test_missed_events_were_looked_at_or_not(clip: Callable[[str], Path]) -> Non
     cut = CUTS_S[1]  # a keyframe or a burst shows what comes after it, so it is looked at
     given = [
         asked(0, "slides", cut, cut + 1, 0.5, cut + 0.5),
-        asked(1, "slides", cut, cut + 1, 0.5, 2.0),
+        asked(1, "slides", cut, cut + 1.5, 0.5, cut + 1.5),  # the first picture after it
         asked(2, "editor", 0.3, 0.35, 1.0, 2.0),
     ]
     got = missed.fates(given, {"v": clip("h264_mp4")})
