@@ -28,10 +28,8 @@ uploaded. Or read the **[documentation](https://motus-mcp.pages.dev/docs)**.
 - **On your computer.** No graphics card and no account. Only the frames and words that the agent
   asks for leave MOTUS.
 
-> **Status: pre-release.** What is described here works and is tested on Linux, macOS and Windows.
-> The results below are from development questions, on which the design was tuned. The held-out test
-> is running, and what it will decide was
-> [written down beforehand](https://github.com/mananbharti/Motus/blob/main/bench/PROTOCOL.md).
+> **Status: first release.** What is described here works and is tested on Linux, macOS and Windows.
+> [What hasn't been tested yet](#not-tested-yet) is listed, too.
 
 <a id="use-it-from-an-agent-mcp-stdio"></a>
 
@@ -103,27 +101,36 @@ motus probe clip.mp4 --detect    # what this file's codec gives away
 [How MOTUS chooses](https://github.com/mananbharti/Motus/blob/main/docs/how-it-works.md) has the
 details, the codecs it reads, and the research it builds on.
 
-## Results so far
+## Results
 
-Right answers in %, by a small model (Qwen3-VL-2B) on development questions. All methods spend the
-same tokens: N is a budget, namely what N frames of 448 px cost.
+Right answers in %, by a small model (Qwen3-VL-2B), on questions the design was never tuned on.
+What the test decides was
+[written down before it ran](https://github.com/mananbharti/Motus/blob/main/bench/PROTOCOL.md). All
+methods spend the same tokens: N is a budget that buys 14 small frames at N = 8 and 28 at N = 16.
 
 <!-- results:start scout-320 uniform-320 videoctx-320 claude-real-video-320 -->
 
-| Method | Screens (synthetic), N = 8 | Screens (synthetic), N = 16 | Video-MME, N = 8 | Video-MME, N = 16 |
-|---|---:|---:|---:|---:|
-| MOTUS | 54.2 | 66.7 | 57.5 | 60.8 |
-| Even sampling | 34.7 | 47.2 | 59.2 | 59.2 |
-| videoctx | 41.7 | 48.6 | -- | -- |
-| claude-real-video | 47.2 | 52.8 | -- | -- |
+| Method | Screens (synthetic), N = 8 | Screens (synthetic), N = 16 | Video-MME, N = 8 | Video-MME, N = 16 | EgoSchema, N = 8 | EgoSchema, N = 16 |
+|---|---:|---:|---:|---:|---:|---:|
+| MOTUS | 55.2 | 70.8 | 51.8 | 53.9 | 64.5 | 66.5 |
+| Even sampling | 39.6 | 50.7 | 53.4 | 54.7 | 65.0 | 67.0 |
+| videoctx | 39.2 | 52.1 | 50.1 | 54.1 | 64.8 | 66.8 |
+| claude-real-video | 52.4 | 63.2 | 52.3 | 55.4 | 64.8 | 67.8 |
 
 <!-- results:end -->
 
-MOTUS helps when what matters is brief, as in screen recordings. On ordinary films, how the frames
-were chosen made no measurable difference; the two other tools (`--`) are only tried there in the
-held-out test. [The benchmark](https://github.com/mananbharti/Motus/tree/main/bench) has every method,
-how to reproduce it, and where MOTUS loses.
+- **Brief events on a screen:** clearly ahead. With 2,007 tokens a question, MOTUS gets further
+  than even sampling with 3,955 (70.8% to 62.5%).
+- **Speech that explains a picture:** clearly ahead. In made-up talks, the model is right on 81.2%
+  with MOTUS and on 30.2% with even sampling and the same speech.
+- **Films and everyday clips:** no measurable difference, whoever picks the frames.
+- **The closest rival:** at N = 8, the lead over claude-real-video on screens may be chance, and on
+  pages that scroll that tool does better.
 
+[The benchmark](https://github.com/mananbharti/Motus/tree/main/bench) has every method, how to
+reproduce it, and where MOTUS loses.
+
+<a id="not-tested-yet"></a>
 **Not tested yet:** accuracy with hosted models such as Claude, GPT and Gemini, whose token prices
 come from their documentation; real screen recordings, since those in the benchmark are drawn by a
 program; downloads with `yt-dlp`; and daily use on macOS and Windows, where so far only the tests

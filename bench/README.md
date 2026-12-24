@@ -6,37 +6,64 @@ published tools.
 
 What the held-out test decides, and how, was written down before it ran: [PROTOCOL.md](PROTOCOL.md).
 
-## Results so far
+## Results of the held-out test
 
-Right answers in %, by Qwen3-VL-2B, on **development questions**, on which the design was tuned. The
-held-out test is running. N is a budget in tokens, namely what N frames of 448 px cost. Frames are
-320 px long unless a row says 448, and of those the budget buys 14 for N = 8 and 28 for N = 16. The
-first allocator chose its own sizes.
+Right answers in %, by Qwen3-VL-2B, on questions the design was never tuned on. N is a budget in
+tokens, namely what N frames of 448 px cost. Frames are 320 px long unless a row says 448. Of those
+the budget buys 14 for N = 8 and 28 for N = 16, or 13 and 26 on EgoSchema. The first allocator
+chose its own sizes.
 
 <!-- results:start -->
 
-| Method | Screens (synthetic), N = 8 | Screens (synthetic), N = 16 | Video-MME, N = 8 | Video-MME, N = 16 |
-|---|---:|---:|---:|---:|
-| MOTUS | 54.2 | 66.7 | 57.5 | 60.8 |
-| MOTUS, packets only | 48.6 | 55.6 | 55.8 | 61.7 |
-| Even sampling | 34.7 | 47.2 | 59.2 | 59.2 |
-| One frame a second, thinned | 34.7 | 45.8 | -- | -- |
-| Keyframes | 36.1 | 45.8 | -- | -- |
-| Scene score (FFmpeg) | 31.9 | 50.0 | -- | -- |
-| mpdecimate (FFmpeg) | 43.1 | 63.9 | -- | -- |
-| videoctx | 41.7 | 48.6 | -- | -- |
-| claude-real-video | 47.2 | 52.8 | -- | -- |
-| MOTUS, 448 px | 47.2 | 63.9 | 51.7 | 60.8 |
-| Even sampling, 448 px | 29.2 | 51.4 | 55.0 | 60.8 |
-| First allocator, with motion vectors | 44.4 | 56.9 | 53.3 | 60.0 |
-| First allocator, packets only | 50.0 | 63.9 | 51.7 | 58.3 |
+| Method | Screens (synthetic), N = 8 | Screens (synthetic), N = 16 | Video-MME, N = 8 | Video-MME, N = 16 | EgoSchema, N = 8 | EgoSchema, N = 16 |
+|---|---:|---:|---:|---:|---:|---:|
+| MOTUS | 55.2 | 70.8 | 51.8 | 53.9 | 64.5 | 66.5 |
+| MOTUS, packets only | 48.6 | 58.7 | 51.2 | 54.4 | 65.8 | 66.8 |
+| Even sampling | 39.6 | 50.7 | 53.4 | 54.7 | 65.0 | 67.0 |
+| One frame a second, thinned | 38.9 | 51.7 | 52.9 | 56.3 | 65.5 | 67.5 |
+| Keyframes | 39.2 | 49.3 | 52.5 | 55.3 | 64.2 | 66.0 |
+| Scene score (FFmpeg) | 41.0 | 48.6 | 51.3 | 53.9 | 65.5 | 66.8 |
+| mpdecimate (FFmpeg) | 47.6 | 59.4 | 52.3 | 54.7 | 66.0 | 67.0 |
+| videoctx | 39.2 | 52.1 | 50.1 | 54.1 | 64.8 | 66.8 |
+| claude-real-video | 52.4 | 63.2 | 52.3 | 55.4 | 64.8 | 67.8 |
+| MOTUS, 448 px | 50.0 | 63.9 | 51.9 | 52.6 | 64.8 | 67.5 |
+| Even sampling, 448 px | 36.5 | 46.2 | 51.1 | 54.9 | 64.8 | 68.8 |
+| First allocator, with motion vectors | 44.1 | 54.9 | 47.4 | 49.8 | 60.0 | 60.8 |
+| First allocator, packets only | 46.2 | 58.3 | 50.2 | 52.2 | 62.7 | 65.5 |
+| No frames, the question alone | 26.7 | -- | 35.3 | -- | 26.5 | -- |
 
 <!-- results:end -->
 
-MOTUS is ahead on screen recordings, where what matters is brief. On ordinary films it makes no
-measurable difference. It does no better than even sampling
-[on pages that scroll](https://github.com/mananbharti/Motus/issues/5), and it sends
-[smeared frames](https://github.com/mananbharti/Motus/issues/6) more often.
+What the [protocol](PROTOCOL.md) asked, and what came out. Differences are in points, with 95%
+intervals from drawing whole videos again, and p-values are corrected for the number of
+comparisons.
+
+1. **Brief events.** MOTUS against even sampling, on screens: +15.6 [+9.4, +22.2] points at N = 8
+   and +20.1 [+14.9, +25.3] at N = 16. More accurate: **yes**, twice.
+2. **Published tools**, on screens. Against videoctx: +16.0 [+9.4, +22.6] and +18.8 [+12.5, +25.0],
+   **yes**, twice. Against claude-real-video: +2.8 [−3.1, +9.0] at N = 8, which is **not shown**
+   (p = 0.48), and +7.6 [+1.4, +13.5] at N = 16, **yes** (p = 0.04).
+3. **No price elsewhere.** On Video-MME and EgoSchema together, 1,111 questions, MOTUS minus even
+   sampling is −1.0 [−2.5, +0.5]. At most 3 points worse: **yes**. But no gain either.
+4. **What looking is worth.** Against choosing by packet sizes alone, on screens: +6.6
+   [+0.7, +12.5] at N = 8, **not shown** (p = 0.056), and +12.2 [+6.2, +18.4] at N = 16, **yes**.
+5. **The first allocator**, which MOTUS began with and which was replaced before the test, is
+   **worse** than even sampling on Video-MME: −3.7 [−6.9, −0.4] and −5.1 [−8.0, −2.1].
+6. **What is said.** On talks, all with matching speech from the same tokens, right answers in % at
+   N = 8 and 16: MOTUS 81.2 and 78.1, even sampling 30.2 and 54.2, videoctx 25.0 and 37.5,
+   claude-real-video 32.3 and 55.2. More accurate: **yes**, six of six.
+
+Where it loses, and why:
+
+- On recordings of a page being scrolled, claude-real-video is ahead: 58.3 to 45.8 at N = 8 and
+  75.0 to 70.8 at N = 16, on 48 questions
+  ([issue 5](https://github.com/mananbharti/Motus/issues/5)).
+- It misses events. At N = 16, 200 of the 288 are on one of its frames. It had looked at 48 more
+  and passed them over, and never looked at the other 40. `python -m bench.missed` counts them by
+  kind of recording.
+- With an event on one of the frames, the model is right about nine times out of ten, whoever
+  picked it. Terminals are the exception: at 320 px it reads the right line about half the time.
+- MOTUS sends smeared frames more often ([issue 6](https://github.com/mananbharti/Motus/issues/6)).
 
 ## The questions
 
@@ -91,10 +118,11 @@ Which events a picker catches can be seen without any model or graphics card:
 
 ## The raw answers
 
-Results are written to `bench/results/`, which git ignores. Those behind the table above are
-[in the history](https://github.com/mananbharti/Motus/tree/73ae3f9/bench/results), one line per answer.
-They hold ids, letters and measurements, not the texts of the datasets. Those of the held-out test will
-be attached to release 0.1.0, without letters where these would give away a dataset's right answers.
+Results are written to `bench/results/`, which git ignores. Those of the held-out test are attached
+to [release 0.1.0](https://github.com/mananbharti/Motus/releases/tag/v0.1.0), one line per answer:
+ids, frames, tokens, and whether it was right. The texts of the datasets are left out, and so are
+letters that would give away their right answers. Those of the development questions are
+[in the history](https://github.com/mananbharti/Motus/tree/73ae3f9/bench/results).
 
 ## What is where
 
