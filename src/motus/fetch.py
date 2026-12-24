@@ -15,6 +15,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from contextlib import suppress
@@ -142,7 +143,7 @@ def _run(command: list[str], folder: Path, url: str) -> None:
 
 def _stop(running: subprocess.Popen[bytes]) -> None:
     """End what yt-dlp has started, and yt-dlp itself unless it has ended already."""
-    if os.name == "nt":
+    if sys.platform == "win32":
         if running.poll() is None:
             system = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32"
             kill = [str(system / "taskkill.exe"), "/F", "/T", "/PID", str(running.pid)]
