@@ -189,8 +189,13 @@ put aside and will be repeated. The 8B model is now tested first, and the times 
 **Videos that are there twice.** EgoSchema's 500 files are 453 videos: 47 are there twice, the same
 to the byte, under another name and with another question. In 32 of these pairs both are in the test
 half; in 15 one of the two is among the 100 development videos. This was found when the answers of the
-2B model had been scored. The halves stay as they are. The report will add the comparison on EgoSchema
+2B model had been scored. The halves stay as they are. The report adds the comparison on EgoSchema
 without those 15 questions, and with a pair counted as one video.
+
+**Intervals that moved.** Two parts of `bench.report`, the pooled comparison and `-asks`, went through
+the questions in an order that is another one in every run of Python, and the draws for the intervals
+followed it. So their ends moved by up to 0.4 points from one report to the next. They now go through
+them in a fixed order. No answer to the questions above depends on it.
 
 **Limits.** MOTUS got limits for files from strangers (`SECURITY.md`). They change no choice: for all
 953 videos of the four sets, each choice of frames and speech was made again by the new code at up to

@@ -12,6 +12,7 @@ question of the protocol.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Sequence
@@ -21,6 +22,7 @@ from typing import Any
 
 import numpy as np
 
+from bench.data import datasets
 from bench.methods import CONTEXT, SPEECH
 from bench.score import cluster_ci, mcnemar, read
 
@@ -31,6 +33,7 @@ TOOLS = ("videoctx-320", "claude-real-video-320")
 HEARD = CONTEXT  # how MOTUS prints speech; the others are judged by the better of
 LAYOUTS = (SPEECH, CONTEXT)  # these two, in question 6
 MARGIN = 0.03  # question 3: how much worse still counts as no price
+ELSEWHERE = ("videomme", "egoschema")  # its tasks
 CURVES = (OURS, EVEN, "claude-real-video-320", "videoctx-320", NO_LOOKS)
 NAMES = {
     "scout-320": "MOTUS",
@@ -82,6 +85,36 @@ def ceilings(rows: Iterable[dict[str, Any]]) -> dict[str, float]:
     return {m: float(np.mean(right)) for m, right in found.items()}
 
 
+def doubled(t: Rows) -> bool:
+    """Whether these are answers on EgoSchema's test videos, some of which are there twice."""
+    cells = (c for (task, *_), c in t.items() if task == "egoschema")
+    return any(r["split"] == "test" for c in cells for r in c.values())
+
+
+def once(t: Rows, task: str = "egoschema") -> Rows:
+    """The same without the ``task``'s test videos that are among the development videos too, under
+    another name, and with files of the same content counted as one video."""
+
+    def content(video: str) -> str:
+        return datasets.checksum(f"{task}/videos/{video}.mp4")
+
+    split = json.loads((datasets.SPLITS_DIR / f"{task}_v1.json").read_text(encoding="utf-8"))
+    known = {content(v) for v in split["dev"]}
+    out: Rows = {}
+    for key, cell in t.items():
+        if key[0] == task:
+            named = {q: r | {"video": content(r["video"])} for q, r in cell.items()}
+            cell = {q: r for q, r in named.items() if r["video"] not in known}
+        out[key] = cell
+    return out
+
+
+def in_all(cells: Sequence[dict[str, Any]]) -> list[str]:
+    """The questions that every cell has, in one order: the draws for an interval follow it, and
+    a set has another one in every run of Python."""
+    return sorted(set.intersection(*(set(c) for c in cells)))
+
+
 def ask_again(t: Rows, task: str, method: str, start: int = 8, most: int = 32) -> None:
     """Add what an agent gets that asks once more, for twice the frames, for as long as the
     model's belief in its answer is below ``SURE``: ``<method>-asks`` at budget ``most``.
@@ -92,7 +125,7 @@ def ask_again(t: Rows, task: str, method: str, start: int = 8, most: int = 32) -
     """
     budgets = [n for n in (4, 8, 16, 32, 64) if start <= n <= most]
     cells = [t.get((task, f"{method}-again", n), {}) for n in budgets]
-    for q in set.intersection(*(set(c) for c in cells)):
+    for q in in_all(cells):
         asked = [c[q] for c in cells]
         if any("p" not in r for r in asked):
             continue
@@ -187,7 +220,7 @@ def pooled(t: Rows, tasks: Sequence[str], a: str, b: str, budgets: Sequence[int]
     by_video: dict[str, list[float]] = defaultdict(list)
     for task in tasks:
         cells = [t.get((task, m, n), {}) for m in (a, b) for n in budgets]
-        for q in set.intersection(*(set(c) for c in cells)):
+        for q in in_all(cells):
             right = [float(bool(c[q]["correct"])) for c in cells]
             half = len(budgets)
             diff = float(np.mean(right[:half]) - np.mean(right[half:]))
@@ -252,19 +285,31 @@ def answers(t: Rows) -> str:
             fixed = holm([v.p for v in found])
             lines += [f"### {title}", "", HEAD]
             lines += [_line(v, p) for v, p in zip(found, fixed, strict=True)] + [""]
-    price = pooled(t, ("videomme", "egoschema"), OURS, EVEN, (8, 16))
+    price = pooled(t, ELSEWHERE, OURS, EVEN, (8, 16))
     if price is not None:
-        ok = "yes" if price.low > -MARGIN else "not shown"
         lines += [
             "### 3. No price elsewhere",
             "",
-            f"Video-MME and EgoSchema together, {price.n} questions on {price.videos} videos, "
-            f"averaged over N = 8 and 16: {OURS} minus {EVEN} is {points(price.delta, True)} "
-            f"points [{points(price.low, True)}, {points(price.high, True)}]. At most "
-            f"{100 * MARGIN:.0f} points worse? {ok}.",
+            f"Video-MME and EgoSchema together, averaged over N = 8 and 16: {_price(price)}",
             "",
         ]
+        again = pooled(once(t), ELSEWHERE, OURS, EVEN, (8, 16)) if doubled(t) else None
+        if again is not None:
+            lines += [
+                "Without EgoSchema's test videos that are among the development videos too, and "
+                f"with two files of the same content counted as one video: {_price(again)}",
+                "",
+            ]
     return "\n".join(lines)
+
+
+def _price(p: Pooled) -> str:
+    ok = "yes" if p.low > -MARGIN else "not shown"
+    return (
+        f"{p.n} questions on {p.videos} videos, {OURS} minus {EVEN} is {points(p.delta, True)} "
+        f"points [{points(p.low, True)}, {points(p.high, True)}]. At most {100 * MARGIN:.0f} "
+        f"points worse? {ok}."
+    )
 
 
 def accuracy(cell: dict[str, dict[str, Any]]) -> tuple[float, float, float]:
@@ -349,11 +394,18 @@ def numbers(t: Rows) -> dict[str, str]:
                 out[f"{at}/ci"] = f"[{points(v.low, True)}, {points(v.high, True)}]"
                 out[f"{at}/wins"] = f"{v.wins}/{v.losses}"
                 out[f"{at}/p"], out[f"{at}/holm"] = _p(v.p), _p(p)
-    price = pooled(t, ("videomme", "egoschema"), OURS, EVEN, (8, 16))
-    if price is not None:
-        out["pooled/diff"] = points(price.delta, True)
-        out["pooled/ci"] = f"[{points(price.low, True)}, {points(price.high, True)}]"
-        out["pooled/questions"], out["pooled/videos"] = f"{price.n:,}", f"{price.videos:,}"
+    for at, rows in [("", t), *([("once/", once(t))] if doubled(t) else [])]:
+        price = pooled(rows, ELSEWHERE, OURS, EVEN, (8, 16))
+        if price is not None:
+            out[f"{at}pooled/diff"] = points(price.delta, True)
+            out[f"{at}pooled/ci"] = f"[{points(price.low, True)}, {points(price.high, True)}]"
+            out[f"{at}pooled/questions"] = f"{price.n:,}"
+            out[f"{at}pooled/videos"] = f"{price.videos:,}"
+        for (task, m, n), cell in rows.items():
+            if at and task == "egoschema":
+                out[f"{at}acc/{task}/{m}/{n}"] = points(accuracy(cell)[0])
+                out[f"{at}questions/{task}/{m}/{n}"] = f"{len(cell):,}"
+                out[f"{at}videos/{task}/{m}/{n}"] = f"{len({r['video'] for r in cell.values()}):,}"
     return out
 
 

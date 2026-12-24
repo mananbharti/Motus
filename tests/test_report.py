@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
@@ -14,7 +17,10 @@ import pytest
 from PIL import Image
 
 from bench import missed, report, smeared
+from bench.data import datasets
 from tests.synth import CUTS_S
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def row(task: str, method: str, budget: int, i: int, right: bool, **more: Any) -> dict[str, Any]:
@@ -76,6 +82,57 @@ def test_pooled_averages_budgets_and_joins_tasks() -> None:
     assert (p.delta, p.low, p.high) == (0, 0, 0)
     both = report.pooled(t, ("screens", "videomme"), "scout-320", "uniform-320", (8, 16))
     assert both is not None and both.n == 120 and both.delta == pytest.approx(1 / 6)
+
+
+def test_videos_that_are_there_twice_count_once() -> None:
+    split = json.loads((datasets.SPLITS_DIR / "egoschema_v1.json").read_text())
+    names: dict[str, list[str]] = {}
+    for part in ("test", "dev"):
+        for v in split[part]:
+            names.setdefault(datasets.checksum(f"egoschema/videos/{v}.mp4"), []).append(v)
+    test = set(split["test"])
+    alone = next(v[0] for v in names.values() if len(v) == 1 and v[0] in test)
+    pair = next(v for v in names.values() if len(v) == 2 and test >= set(v))
+    known = next(v for v in names.values() if len(v) == 2 and len(test & set(v)) == 1)
+    videos = [alone, *pair, *known[:1]]
+    cells = [
+        {**row("egoschema", m, n, i, m == "scout-320"), "qid": v, "video": v}
+        for m in ("scout-320", "uniform-320")
+        for n in (8, 16)
+        for i, v in enumerate(videos)
+    ]
+    t = report.table(cells)
+    assert report.doubled(t) and not report.doubled(report.table(rows()))
+    both = [
+        report.pooled(x, ("egoschema",), "scout-320", "uniform-320", (8, 16))
+        for x in (t, report.once(t))
+    ]
+    assert [(p.n, p.videos) for p in both if p is not None] == [(4, 4), (3, 2)]
+    assert "same content counted as one" in report.answers(t)
+    found = report.numbers(t)
+    assert found["once/pooled/videos"] == found["once/videos/egoschema/scout-320/8"] == "2"
+
+
+def test_every_run_draws_the_same_intervals() -> None:
+    """Python gives sets of strings another order in every process."""
+    program = (
+        "import tests.test_report as x; from bench import report; rows = x.rows();"
+        "[r.update(correct=i * i % 7 > 2) for i, r in enumerate(rows)];"
+        "t = report.table(rows);"
+        "print(report.pooled(t, ('screens', 'videomme'), 'scout-320', 'uniform-320', (8, 16)))"
+    )
+    said = {
+        subprocess.run(
+            [sys.executable, "-c", program],
+            env={**os.environ, "PYTHONHASHSEED": str(seed)},
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        for seed in (1, 2)
+    }
+    assert len(said) == 1 and "low=" in said.pop()
 
 
 def test_report_prints_answers_and_writes_numbers(
