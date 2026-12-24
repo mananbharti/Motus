@@ -77,6 +77,89 @@ The first three questions again, answered by Qwen3-VL-8B. It was shown the very 
 3. **No price elsewhere.** MOTUS minus even sampling is +0.3 [−1.3, +1.9]. At most 3 points worse:
    **yes**. No gain here either.
 
+### On real websites
+
+The screens above are drawn by a program. Is the lead there on real pages, too? **No: videoctx is
+ahead there.** This was asked after the results above were known, by
+[rules](PROTOCOL.md#added-on-24-december-2026-in-the-evening-real-websites) written down before the
+recordings existed.
+
+There are 72 recordings of 2, 4 and 8 minutes, with 216 questions. In them somebody reads Wikipedia,
+looks through the photos of Wikimedia Commons, a practice bookshop or the documentation of Python,
+moves a map of OpenStreetMap, or sketches on a drawing board. Three times something else is in front
+for 1 to 16 seconds, and a question asks what it was. **The websites, the desktop and its recorder are
+real; the person is a script.** Half of the recordings are H.264 and half VP8, the two formats that
+GNOME writes. Right answers in %, by Qwen3-VL-2B:
+
+<!-- sites/results:start -->
+
+| Method | Real websites, N = 8 | Real websites, N = 16 |
+|---|---:|---:|
+| MOTUS | 56.5 | 69.4 |
+| MOTUS, packets only | 44.9 | 54.6 |
+| Even sampling | 54.6 | 63.9 |
+| mpdecimate (FFmpeg) | 48.6 | 56.5 |
+| videoctx | 71.8 | 79.2 |
+| claude-real-video | 50.9 | 64.4 |
+| No frames, the question alone | 22.7 | -- |
+
+<!-- sites/results:end -->
+
+By Qwen3-VL-8B, from the very same frames:
+
+<!-- sites/8b/results:start -->
+
+| Method | Real websites, N = 8 | Real websites, N = 16 |
+|---|---:|---:|
+| MOTUS | 56.9 | 69.0 |
+| MOTUS, packets only | 40.7 | 50.0 |
+| Even sampling | 55.6 | 65.7 |
+| mpdecimate (FFmpeg) | 45.4 | 55.6 |
+| videoctx | 73.6 | 81.5 |
+| claude-real-video | 47.2 | 65.3 |
+| No frames, the question alone | 22.2 | -- |
+
+<!-- sites/8b/results:end -->
+
+7. **Real websites.** What MOTUS gets right minus what the other does, in points:
+
+   | Against | 2B, N = 8 | 2B, N = 16 | 8B, N = 8 | 8B, N = 16 |
+   |---|---:|---:|---:|---:|
+   | Even sampling | +1.9 [−5.1, +9.3] | +5.6 [−1.9, +13.0] | +1.4 [−5.1, +7.9] | +3.2 [−2.3, +9.3] |
+   | videoctx | −15.3 [−23.6, −6.5] | −9.7 [−17.1, −2.3] | −16.7 [−24.5, −8.3] | −12.5 [−19.0, −5.6] |
+   | claude-real-video | +5.6 [−1.9, +13.0] | +5.1 [−1.9, +12.0] | +9.7 [+2.8, +16.2] | +3.7 [−2.8, +10.2] |
+
+   More accurate than even sampling: **not shown**, in none of four cases. Than videoctx: **no, it is
+   worse**, four times of four. Than claude-real-video: **yes** once, with the larger model at N = 8
+   (p = 0.045), and not shown three times.
+
+How often the small model was right, by how long the event was there, and in brackets on how many of
+the events there was a frame, all in %:
+
+<!-- sites/seconds:start scout-320 uniform-320 videoctx-320 claude-real-video-320 -->
+
+| Method | N | All | 1 s | 2 s | 4 s | 8 s | 16 s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| MOTUS | 8 | 56 (41) | 41 (20) | 37 (23) | 51 (35) | 65 (51) | 88 (77) |
+| MOTUS | 16 | 69 (59) | 48 (32) | 51 (40) | 72 (53) | 81 (77) | 95 (95) |
+| Even sampling | 8 | 55 (42) | 34 (14) | 30 (26) | 49 (28) | 67 (63) | 93 (81) |
+| Even sampling | 16 | 64 (59) | 32 (23) | 37 (30) | 60 (51) | 93 (91) | 98 (100) |
+| videoctx | 8 | 72 (68) | 59 (50) | 65 (65) | 70 (65) | 77 (77) | 88 (84) |
+| videoctx | 16 | 79 (78) | 61 (57) | 72 (70) | 84 (86) | 88 (91) | 91 (88) |
+| claude-real-video | 8 | 51 (34) | 39 (16) | 42 (30) | 49 (33) | 63 (47) | 63 (44) |
+| claude-real-video | 16 | 64 (54) | 59 (39) | 56 (49) | 63 (56) | 70 (65) | 74 (63) |
+
+<!-- sites/seconds:end -->
+
+**Why.** MOTUS takes a look where the most data arrives. Of the 288 events on the drawn screens, 278
+begin with a burst of data. Of the 216 on real pages only 95 do: a page that loads bit by bit brings
+no more data than one that is being scrolled. So at N = 16, MOTUS had never looked at 74 of the events
+and had passed over another 14 that it had looked at. videoctx compares every picture with the one
+before, and a new page is a cut to it. It had 169 of the events on a frame, MOTUS 128. MOTUS is ahead
+only on the drawing board, where little else changes: with the small model 86.1% at both budgets, to
+50.0% and 63.9%. Whoever picked the frames, with the event on one of them both models are right 94 to
+100% of the time.
+
 ### How long it takes
 
 Median seconds from a new file to the 28 frames of the first question, on the processor of a laptop
@@ -109,13 +192,19 @@ videos (1 to 2 minutes), 6 medium ones (5 to 14) and 4 long ones (33 to 42).
 - videoctx and claude-real-video are timed as they are rebuilt here, not as whole tools. The second
   one runs the `ffmpeg` that is installed. This was the static build of 7.0.2: the 9.0.3 from Fedora
   decodes H.264 on a single thread and took almost five times as long for the films.
+- **WebM recordings made by GNOME are slow**, which is a fault of version 0.1.0a2: they have a single
+  keyframe, and MOTUS goes back to it for nearly every picture. For the development recordings of real
+  websites, 2 and 4 minutes long, it takes 12 and 28 seconds in VP8 (WebM). In H.264 it takes 0.3, and
+  videoctx's way 0.7 and 1.1. Two VP8 recordings of 8 minutes took 41 and 136 seconds for 16 frames,
+  although all their pictures can be decoded in 3 to 4.
 
 ### Where it loses, and why
 
+- [On real websites](#on-real-websites), videoctx is ahead by 10 to 17 points.
 - On recordings of a page being scrolled, claude-real-video is ahead: 58.3 to 45.8 at N = 8 and
   75.0 to 70.8 at N = 16, on 48 questions, and 54.2 to 50.0 and 72.9 to 66.7 with the larger model
   ([issue 5](https://github.com/mananbharti/Motus/issues/5)).
-- It misses events. At N = 16, 200 of the 288 are on one of its frames. It had looked at 48 more
+- It misses events. On the drawn screens at N = 16, 200 of the 288 are on one of its frames. It had looked at 48 more
   and passed them over, and never looked at the other 40. `python -m bench.missed` counts them by
   kind of recording.
 - With an event on one of the frames, the 2B model is right 86 to 92% of the time at N = 8 and 16,
@@ -180,7 +269,8 @@ uv run python -m bench.run --task screens --split dev --backend qwen3vl-2b --pla
 ```
 
 The larger model takes `--backend qwen3vl-8b --ctx 8192` and names of its own, such as
-`test-8b-screens`.
+`test-8b-screens`. The websites take `--task sites` and a report of their own:
+`bench.report bench/results/sites-2b`.
 
 Which events a picker catches can be seen without any model or graphics card:
 [CONTRIBUTING.md](../CONTRIBUTING.md#a-better-frame-picker) shows how.
@@ -191,7 +281,8 @@ Results are written to `bench/results/`, which git ignores. Those of the held-ou
 development questions and the measured times are attached to
 [version 0.1.0a2](https://github.com/mananbharti/Motus/releases/tag/v0.1.0a2), one line per answer:
 ids, frames, tokens, and whether it was right. The texts of the datasets are left out, and so are
-letters that would give away their right answers.
+letters that would give away their right answers. The answers on real websites are newer and not
+among them.
 
 ## What is where
 

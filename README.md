@@ -120,8 +120,13 @@ methods spend the same tokens: N is a budget that buys 14 small frames at N = 8 
 
 <!-- results:end -->
 
-- **Brief events on a screen:** clearly ahead. With 2,007 tokens a question, MOTUS gets further
+- **Brief events on a drawn screen:** clearly ahead. With 2,007 tokens a question, MOTUS gets further
   than even sampling with 3,955 (70.8% to 62.5%).
+- **Brief events on real websites:** no lead. The way of videoctx is ahead, with 71.8% to 56.5% at N = 8
+  and 79.2% to 69.4% at N = 16, and MOTUS is not shown to be better than even sampling. There a new page
+  often brings no more data than scrolling does.
+  [216 questions](https://github.com/mananbharti/Motus/tree/main/bench#on-real-websites) about real
+  websites on a real desktop; the person is a script.
 - **Speech that explains a picture:** clearly ahead. In made-up talks, the model is right on 81.2%
   with MOTUS and on 30.2% with even sampling and the same speech.
 - **Films and everyday clips:** no measurable difference, whoever picks the frames.
@@ -129,10 +134,11 @@ methods spend the same tokens: N is a budget that buys 14 small frames at N = 8 
   seconds, and those of a film of about 40 minutes after 5.2. The ways of claude-real-video and
   videoctx go through every frame, which takes 27.2 and 43.5 seconds for the film. Even sampling looks
   at nothing first and needs 0.4.
-- **A larger model** (Qwen3-VL-8B), shown the same frames, gets more right on screens: 62.5% and
-  75.3% with MOTUS, 44.4% and 59.7% with even sampling.
-- **The closest rival** is claude-real-video. MOTUS's lead over it on screens is clear only at N = 16
-  with the small model, and on pages that scroll that tool does better.
+- **A larger model** (Qwen3-VL-8B), shown the same frames, gets more right on drawn screens: 62.5% and
+  75.3% with MOTUS, 44.4% and 59.7% with even sampling. On real websites it sees what the small one
+  does: 56.9% and 69.0% with MOTUS, 73.6% and 81.5% with videoctx's way.
+- **The closest rival** on the drawn screens is claude-real-video. MOTUS's lead over it is clear only
+  at N = 16 with the small model, and on pages that scroll that tool does better.
 
 [The benchmark](https://github.com/mananbharti/Motus/tree/main/bench) has every method, how to
 reproduce it, and where MOTUS loses. [Compared with others](https://motus-mcp.pages.dev/docs/compare)
@@ -140,9 +146,9 @@ says which video tool fits when.
 
 <a id="not-tested-yet"></a>
 **Not tested yet:** accuracy with hosted models such as Claude, GPT and Gemini, whose token prices
-come from their documentation; real screen recordings, since those in the benchmark are drawn by a
-program; downloads with `yt-dlp`; and daily use on macOS and Windows, where so far only the tests
-have run.
+come from their documentation; recordings of people at work, since on the real websites it is a script
+that reads and clicks; downloads with `yt-dlp`; and daily use on macOS and Windows, where so far only
+the tests have run.
 
 ## Contributing
 

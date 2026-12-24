@@ -281,3 +281,10 @@ events, and at the log, showed two faults of the program that finds the first an
 each: a preview that Wikipedia opens under the pointer ended one event seven seconds early, and
 where the picture was a second behind the log two events began with an empty page. That is put right,
 and four of the 252 events of both splits moved. No method had seen a test recording by then.
+
+**It ran once**, from 22:41 on 24 December to 00:04, and both models answered with the code of commit
+`d80cc77`: 5,184 answers, none with an error. One thing was asked afterwards and is not among the rules
+above: the same questions without any frames, to see what guessing gives. `bench.missed` says whether
+MOTUS had looked at the events it missed. It used to count the first picture after an event, too; that
+was put right before its numbers were written down, and those of the drawn screens stay as they were.
+The results are [in the README](README.md#on-real-websites).
