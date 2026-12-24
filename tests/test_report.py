@@ -139,6 +139,8 @@ def test_report_prints_answers_and_writes_numbers(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     given = [row("screens", "oracle-320", 4, i, i > 0, match="frames") for i in range(8)]
+    for r in given[:2]:
+        r["meta"] = r["meta"] | {"kind": "terminal"}
     (tmp_path / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows() + given))
     report.main([str(tmp_path), "--tex", str(tmp_path / "numbers.tex")])
     said = capsys.readouterr().out
@@ -153,8 +155,24 @@ def test_report_prints_answers_and_writes_numbers(
     assert r"n@caught/screens/scout-320/8\endcsname{50}" in written  # t0 = 0 to 30 of 60 frames
     assert r"n@pooled/diff\endcsname{$+$0.0}" in written
     assert r"n@ceiling/oracle-320\endcsname{87.5}" in written
+    assert r"n@ceiling/oracle-320/terminal\endcsname{50.0}" in written
     with pytest.raises(SystemExit, match="no rows"):
         report.main([str(tmp_path / "nothing")])
+
+
+def test_answers_are_counted_by_whether_a_frame_showed_the_event() -> None:
+    def one(i: int, x: float, right: bool, kind: str) -> dict[str, Any]:
+        meta = {"t0": "10", "t1": "12", "seconds": "2", "kind": kind}
+        return row("screens", "scout-320", 8, i, right, frames=[[3.0, 320], [x, 320]], meta=meta)
+
+    given = [one(0, 10.0, True, "slides"), one(1, 11.9, False, "slides")]
+    given += [one(2, 11.0, True, "editor"), one(3, 12.0, False, "editor")]  # over at 12
+    found = report.numbers(report.table(given))
+    at = "screens/scout-320/8"
+    assert (found[f"read/{at}"], found[f"read/{at}/of"]) == ("67", "3")
+    assert (found[f"guessed/{at}"], found[f"guessed/{at}/of"]) == ("0", "1")
+    assert found[f"read/{at}/slides"] == "50" and found[f"read/{at}/editor"] == "100"
+    assert f"guessed/{at}/slides" not in found and found[f"caught/{at}"] == "75"
 
 
 def test_accuracy_by_kind_of_video() -> None:

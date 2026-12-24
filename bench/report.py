@@ -77,11 +77,14 @@ def table(rows: Iterable[dict[str, Any]], subtitles: str = "none") -> Rows:
 
 
 def ceilings(rows: Iterable[dict[str, Any]]) -> dict[str, float]:
-    """Accuracy of the ``oracle`` methods, which are given the right moment: by frame size."""
+    """Accuracy of the ``oracle`` methods, which are given the right moment: by frame size, and
+    by that and what is on the screen."""
     found: dict[str, list[bool]] = defaultdict(list)
     for r in rows:
         if "correct" in r and r["method"].startswith("oracle"):
             found[r["method"]].append(bool(r["correct"]))
+            if "kind" in r["meta"]:
+                found[f"{r['method']}/{r['meta']['kind']}"].append(bool(r["correct"]))
     return {m: float(np.mean(right)) for m, right in found.items()}
 
 
@@ -320,14 +323,29 @@ def accuracy(cell: dict[str, dict[str, Any]]) -> tuple[float, float, float]:
     return float(np.mean([x for v in by_video.values() for x in v])), low, high
 
 
+def _seen(r: dict[str, Any]) -> bool:
+    """Whether one of the frames falls within the event asked about."""
+    return any(float(r["meta"]["t0"]) <= x < float(r["meta"]["t1"]) for x, _ in r["frames"])
+
+
 def caught(cell: dict[str, dict[str, Any]], seconds: float | None = None) -> float | None:
     """The share of the recordings' events that had at least one frame in them."""
     hits = [
-        any(float(r["meta"]["t0"]) <= x < float(r["meta"]["t1"]) for x, _ in r["frames"])
+        _seen(r)
         for r in cell.values()
         if "frames" in r and seconds in (None, float(r["meta"]["seconds"]))
     ]
     return float(np.mean(hits)) if hits else None
+
+
+def by_sight(cell: dict[str, dict[str, Any]]) -> dict[tuple[bool, str], list[bool]]:
+    """The answers by whether a frame showed the event, and by kind (``all`` for every kind)."""
+    out: dict[tuple[bool, str], list[bool]] = defaultdict(list)
+    for r in cell.values():
+        if "frames" in r:
+            for kind in ("all", str(r["meta"].get("kind"))):
+                out[_seen(r), kind].append(bool(r["correct"]))
+    return out
 
 
 def main_table(
@@ -376,6 +394,11 @@ def numbers(t: Rows) -> dict[str, str]:
                 where = at if seconds is None else f"{at}/{seconds:g}"
                 if share is not None:
                     out[f"caught/{where}"] = f"{100 * share:.0f}"
+            for (seen, kind), right in by_sight(cell).items():
+                name = f"{'read' if seen else 'guessed'}/{at}" + (
+                    "" if kind == "all" else f"/{kind}"
+                )
+                out[name], out[f"{name}/of"] = f"{100 * np.mean(right):.0f}", f"{len(right):,}"
     pairs = {(OURS, m) for _, m, _ in t} | {("motus", "uniform"), ("scout", "uniform")}
     pairs |= {(f"{OURS}{HEARD}", m) for _, m, _ in t} | {(f"{OURS}-asks", m) for _, m, _ in t}
     for task, n in sorted({(k, n) for k, _, n in t}):
