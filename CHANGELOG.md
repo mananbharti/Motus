@@ -7,6 +7,8 @@ What changed for those who use MOTUS. Before 1.0, anything may still change.
 - Safer with videos, subtitles and addresses from people you don't know: only formats that hold their
   own pictures are opened, and size, length and memory have [limits](docs/how-it-works.md#limits).
   Updating is recommended. [SECURITY.md](SECURITY.md) says what MOTUS can reach.
+- Fewer tokens for text, too: answers come without line breaks and indents, which had made a transcript
+  half as long again.
 - Long transcripts come in parts: `get_transcript` gives `next_t0` when there is more.
 - `get_video_overview` lists the clearest eight changes of a segment and says how many more there are.
   Its `transcript` is now an object with the source, the origin, the number of cues and the language.

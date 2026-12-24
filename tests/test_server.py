@@ -21,7 +21,7 @@ from mcp.client.client import Client
 from mcp.client.stdio import StdioServerParameters
 from PIL import Image
 
-from motus.index import CHANGES
+from motus.index import CHANGES, index_video
 from motus.server import PAGE, QUOTE, SEEN, build_server, main
 from motus.tokens import VENDORS
 from tests.test_pipeline import SUBS
@@ -392,3 +392,29 @@ def test_stdio_entry_point(tmp_path: Path) -> None:
             return {t.name for t in listed.tools}
 
     assert anyio.run(go) == TOOLS
+
+
+def test_no_answer_spends_tokens_on_spaces(server: Any, clip: Clip, tmp_path: Path) -> None:
+    video = _subtitled(clip, tmp_path, [(1, 2, "Der Zahlungsweg fehlt: größer, später")])
+    index = call(server, "index_video", {"path_or_url": video})
+    vid = {"video_id": body(index)["video_id"]}
+    for answer in (
+        index,
+        call(server, "get_video_overview", vid),
+        call(server, "query_frames", {**vid, "budget": 1}),
+        call(server, "get_transcript", vid),
+        call(server, "search_moments", {**vid, "query": "Zahlungsweg"}),
+        call(server, "list_indices"),
+        call(server, "get_transcript", {"video_id": "0" * 16}),
+    ):
+        text = answer.content[0].text  # type: ignore[union-attr]
+        assert text == json.dumps(json.loads(text), ensure_ascii=False, separators=(",", ":"))
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="elsewhere a name is always text")
+def test_a_name_that_is_no_text_can_be_listed(clip: Clip, tmp_path: Path) -> None:
+    odd = os.fsencode(tmp_path) + b"/clip-\xff.mp4"
+    shutil.copy(os.fsencode(clip("h264_mp4")), odd)
+    index_video(os.fsdecode(odd), cache=tmp_path / "cache", asr=None)
+    listed = body(call(build_server(tmp_path / "cache"), "list_indices"))["indices"]
+    assert Path(listed[0]["path"]).name == "clip-?.mp4"

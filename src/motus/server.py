@@ -69,24 +69,31 @@ Model = Literal["claude", "claude-standard", "gpt", "gpt-4o", "gemini", "gemini-
 P = ParamSpec("P")
 
 
+def _compact(answer: dict[str, Any]) -> str:
+    """JSON without the spaces that nobody reads and the agent pays for."""
+    text = json.dumps(answer, ensure_ascii=False, separators=(",", ":"))
+    return text.encode("utf-8", "replace").decode("utf-8")  # a file's name can be any bytes
+
+
 def _error(e: errors.MotusError) -> types.CallToolResult:
     body = {"error": e.to_dict()}
     return types.CallToolResult(
-        content=[types.TextContent(type="text", text=json.dumps(body))],
+        content=[types.TextContent(type="text", text=_compact(body))],
         structured_content=body,
         is_error=True,
     )
 
 
 def _guard(fn: Callable[P, Awaitable[Any]]) -> Callable[P, Awaitable[Any]]:
-    """Turn MOTUS errors into structured tool errors."""
+    """Compact answers, and MOTUS errors as structured tool errors."""
 
     @functools.wraps(fn)
     async def run(*args: P.args, **kwargs: P.kwargs) -> Any:
         try:
-            return await fn(*args, **kwargs)
+            answer = await fn(*args, **kwargs)
         except errors.MotusError as e:
             return _error(e)
+        return _compact(answer) if isinstance(answer, dict) else answer
 
     return run
 
@@ -247,8 +254,8 @@ def _frames_payload(
             {"t": round(f.t, 3), "novelty": round(f.novelty, 3), "path": str(p)}
             for f, p in zip(alloc.frames, paths, strict=True)
         ]
-        return [json.dumps(head)]
-    out: list[Any] = [json.dumps(head)]
+        return [_compact(head)]
+    out: list[Any] = [_compact(head)]
     for i in range(len(paths) + 1):
         out += [_said(x) for x in lines if x.after == i]
         if i < len(paths):
@@ -451,7 +458,7 @@ def build_server(cache: str | Path | None = None) -> MCPServer:
                     speech = {"status": status, "text": text[:2000]}
             frames = _frames_payload(ix, budget=budget, query=query)
             head = {"overview": overview, "speech": speech}
-            return [json.dumps(head), *frames]
+            return [_compact(head), *frames]
 
         return await offload(work)
 

@@ -112,7 +112,7 @@ class FlatCost:
         return self.each
 
 
-# As documented on 2026-12-22:
+# As documented on 2026-12-24:
 # https://platform.claude.com/docs/en/build-with-claude/vision
 # https://developers.openai.com/api/docs/guides/images-vision
 # https://ai.google.dev/gemini-api/docs/media-resolution
@@ -121,7 +121,7 @@ VENDORS: dict[str, Cost] = {
     "claude-standard": PatchCost(28, 1568, 1568),  # earlier models
     "gpt": PatchCost(32, 2048, 2500, 1.2),  # GPT-5.2 to GPT-6 at detail "high"
     "gpt-4o": TileCost(85, 170),  # and GPT-4.1
-    "gemini": FlatCost(1120),  # Gemini 3 at its default media resolution
+    "gemini": FlatCost(1120),  # Gemini 3 and 4 at their default media resolution
     "gemini-low": FlatCost(280),
 }
 
