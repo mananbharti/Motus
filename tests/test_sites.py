@@ -16,7 +16,7 @@ import av
 import numpy as np
 import pytest
 
-from bench import sites
+from bench import missed, sites
 from bench.screens import EVENT_S, hits
 from bench.sites import FORMATS, KINDS, MINUTES, POOLS, Spec, in_view, plan, questions, specs
 from bench.tasks import load
@@ -128,7 +128,7 @@ def test_an_event_is_in_view_from_the_first_whole_picture_of_it(
 
 
 def test_filming_is_tried_again_and_only_what_is_missing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     two = [
         Spec("dev-x-reading-02", "reading", 0.2, "vp8", (("instrument", "Harp", 2.0),)),
@@ -163,6 +163,12 @@ def test_filming_is_tried_again_and_only_what_is_missing(
     assert t0 < 5.6 < t1 < 8.0 and t1 - t0 == pytest.approx(2.4)
     row = {"task": "sites", "budget": 8, "method": "a", "frames": [[7, 320]], "meta": q.meta}
     assert hits([row]).splitlines()[2] == "| 8 | a | 100 | 100 |"
+    asked = [row | {"method": "b", "video": q.video, "meta": q.meta} for q in got.questions]
+    asked[0] |= {"frames": [[1, 320]]}
+    (tmp_path / "rows.jsonl").write_text("\n".join(json.dumps(r) for r in asked))
+    missed.main([str(tmp_path), "--task", "sites", "--method", "b", "--data", str(tmp_path)])
+    out = capsys.readouterr().out
+    assert "| reading, N = 8 | 1 | 0 | 0 |" in out and "| map, N = 8 | 0 | 1 | 0 |" in out
 
     sites.sheet("dev", tmp_path, tmp_path / "sheet.jpg")
     assert (tmp_path / "sheet.jpg").stat().st_size > 5000

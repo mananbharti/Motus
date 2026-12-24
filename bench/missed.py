@@ -1,7 +1,7 @@
 """Why MOTUS misses events of screen recordings: was the moment looked at at all?
 
     python -m bench.missed bench/results/test-2b-screens --split test
-    python -m bench.missed bench/results/test-2b-sites --split test --task sites
+    python -m bench.missed bench/results/sites-2b --split test --task sites
 
 An event counts as shown when a frame falls within the time it is in view. If none does, either
 the shortlist had no moment of it, so no thumbnail was taken, or one was and other moments were
