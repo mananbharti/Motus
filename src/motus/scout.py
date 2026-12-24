@@ -253,7 +253,7 @@ def spread(
     marks = np.array(sorted([span[0] - reach / 2, *t[list(seen)], span[1] + reach / 2]))
     taken: list[int] = []
     for left in range(n - 1, -1, -1):
-        among = free & shows if (free & shows).any() else free
+        among = free & shows if (free & shows).any() else free.copy()
         after = np.clip(np.searchsorted(marks, t, side="right"), 1, marks.size - 1)
         a, b = marks[after - 1], marks[after]
         need = wanting(np.diff(marks)).sum() - wanting(b - a) + wanting(t - a) + wanting(b - t)

@@ -122,6 +122,13 @@ def test_a_look_seen_nowhere_else_is_taken_early() -> None:
     assert 61 in spread(t, odd, t.size, (0.0, 100.0), blank=blank)  # when all are wanted
 
 
+def test_plain_pictures_are_taken_when_there_is_nothing_else() -> None:
+    t = np.array([1.1, 1.4, 1.7, 1.8])
+    for n in (1, 2, 3, 4):
+        got = spread(t, np.zeros((4, 4)), n, (1.0, 2.2), blank=np.ones(4, dtype=np.bool_))
+        assert len(set(got)) == n
+
+
 def test_when_every_shot_is_new_time_is_still_covered() -> None:
     rng = np.random.default_rng(0)
     t = np.sort(rng.uniform(0, 600, 128))

@@ -408,6 +408,7 @@ def _decoded(
     # a second more than asked for, so that nothing at the end lacks what follows it
     most = round((SOUND_S if max_seconds is None else min(SOUND_S, max_seconds + 1)) * SR)
     due: float | None = None  # when the next frame should start
+    kind: tuple[str, str, int] | None = None  # in a broadcast, stereo may follow on mono
 
     def place(frame: av.AudioFrame) -> Iterator[tuple[float, F32]]:
         nonlocal start, written
@@ -435,11 +436,13 @@ def _decoded(
         if frame.samples > FRAME_S * frame.sample_rate:
             why = f"{frame.samples} samples in one piece of sound, at {frame.sample_rate} a second"
             raise errors.unreadable(container.name, why)
+        before, kind = kind, (frame.format.name, frame.layout.name, frame.sample_rate)
+        stray = frame.time is not None and due is not None and abs(frame.time - due) > STRAY_S
+        if stray or before not in (None, kind):
+            for out in rs.resample(None):
+                yield from place(out)
+            rs, due = resampler(), None
         if frame.time is not None:
-            if due is not None and abs(frame.time - due) > STRAY_S:
-                for out in rs.resample(None):
-                    yield from place(out)
-                rs, due = resampler(), None
             due = (frame.time if due is None else due) + frame.samples / frame.sample_rate
         for out in rs.resample(frame):
             yield from place(out)

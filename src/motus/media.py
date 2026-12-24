@@ -13,6 +13,7 @@ costs an error message and not the memory of the computer.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -77,15 +78,26 @@ def open_media(path: str | Path) -> av.container.InputContainer:
         raise errors.unreadable(str(path), e.strerror or str(e)) from e
     try:
         for k, s in enumerate(s for s in container.streams.video if not is_cover_art(s)):
+            w, h = size(s)
             if k == 0:  # the one that MOTUS looks at
                 check_codec(s, path)
-            w, h = size(s)
+                if not w * h:
+                    raise errors.unreadable(str(path), "it does not say how large its pictures are")
             if w * h > PIXELS:
                 raise errors.too_large(str(path), f"pictures of {w} x {h} pixels")
     except errors.MotusError:
         container.close()
         raise
     return container
+
+
+@contextmanager
+def reading(path: str | Path) -> Iterator[None]:
+    """What FFmpeg says when a file turns out to be damaged on the way, as one of our errors."""
+    try:
+        yield
+    except av.error.FFmpegError as e:
+        raise errors.unreadable(str(path), e.strerror or str(e)) from e
 
 
 def codec(stream: Any) -> str | None:

@@ -28,6 +28,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+import av
 import numpy as np
 import numpy.typing as npt
 
@@ -214,21 +215,22 @@ def read_embedded(video: Path) -> Transcript | None:
         origin = container.start_time / 1e6 if container.start_time is not None else 0.0
         rows: list[tuple[float, float | None, str]] = []
         size = 0
-        for pkt in container.demux(stream):
-            if not pkt.size or pkt.pts is None or pkt.time_base is None:
-                continue
-            size += pkt.size + 32  # what its times would take in a file
-            if size > SUBTITLES:
-                raise _too_long(video)
-            start = float(pkt.pts * pkt.time_base) - origin
-            dur = float(pkt.duration * pkt.time_base) if pkt.duration else None
-            parts = []
-            for rect in pkt.decode():
-                raw = getattr(rect, "dialogue", b"") or getattr(rect, "text", b"")
-                parts.append(raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw)
-            text = clean(" ".join(parts))
-            if text:
-                rows.append((start, dur, text))
+        with suppress(av.error.FFmpegError):  # damaged from there on: what came before it counts
+            for pkt in container.demux(stream):
+                if not pkt.size or pkt.pts is None or pkt.time_base is None:
+                    continue
+                size += pkt.size + 32  # what its times would take in a file
+                if size > SUBTITLES:
+                    raise _too_long(video)
+                start = float(pkt.pts * pkt.time_base) - origin
+                dur = float(pkt.duration * pkt.time_base) if pkt.duration else None
+                parts = []
+                for rect in pkt.decode():
+                    raw = getattr(rect, "dialogue", b"") or getattr(rect, "text", b"")
+                    parts.append(raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw)
+                text = clean(" ".join(parts))
+                if text:
+                    rows.append((start, dur, text))
         rows.sort(key=lambda r: r[0])
         cues = []
         for k, (start, dur, text) in enumerate(rows):

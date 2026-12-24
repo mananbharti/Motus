@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from fractions import Fraction
 from pathlib import Path
 
+import av
 import numpy as np
 import pytest
 
@@ -58,6 +60,31 @@ def test_timestamp_gaps_become_silence(tmp_path: Path) -> None:
     assert b is not None and b.duration_s == pytest.approx(8.0, abs=0.05)
     sounding = [(round(s, 1), round(e, 1)) for s, e in b.activity_intervals()]
     assert sounding == [(0.0, 3.0), (4.0, 4.4), (5.4, 8.0)]
+
+
+def test_sound_that_goes_on_in_another_form(tmp_path: Path) -> None:
+    """A film in stereo after the news in mono, as a recorded broadcast has them."""
+    recorded = b""
+    for k, (layout, rate) in enumerate((("mono", 48000), ("stereo", 44100))):
+        part = tmp_path / f"{k}.ts"
+        with av.open(str(part), "w") as out:
+            s = out.add_stream("mp2", rate=rate)
+            s.codec_context.layout = layout
+            for i in range(0, 3 * rate, 1152):
+                x = 6000 * np.sin(2 * np.pi * 330 * np.arange(i, i + 1152) / rate)
+                both = np.repeat(x.astype(np.int16), k + 1)[None]
+                frame = av.AudioFrame.from_ndarray(both, format="s16", layout=layout)
+                frame.sample_rate, frame.pts = rate, 3 * k * rate + i
+                frame.time_base = Fraction(1, rate)
+                out.mux(s.encode(frame))
+            out.mux(s.encode(None))
+        recorded += part.read_bytes()
+    (tmp_path / "all.ts").write_bytes(recorded)
+    a = read_audio(tmp_path / "all.ts")
+    assert a is not None and not a.notes
+    assert a.duration_s == pytest.approx(6.0, abs=0.1)
+    [(start, end)] = a.activity_intervals()
+    assert end - start == pytest.approx(6.0, abs=0.1)
 
 
 def test_steady_sound_and_silence_have_no_change_points(tmp_path: Path) -> None:

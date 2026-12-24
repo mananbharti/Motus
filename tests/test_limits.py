@@ -170,6 +170,27 @@ def test_a_stream_that_nobody_can_decode(what: str, tmp_path: Path) -> None:
     assert (read_tier0(video).audio is None) == what.startswith("A")
 
 
+def test_pictures_of_no_size(clip: Clip, tmp_path: Path) -> None:
+    """The part of each H.264 stream that says how large its pictures are, made into padding."""
+    data, bare = clip("h264_ts").read_bytes(), tmp_path / "v.ts"
+    assert data.count(b"\0\0\1\x67") > 1
+    bare.write_bytes(data.replace(b"\0\0\1\x67", b"\0\0\1\x6c"))
+    with refused("unreadable_media", "how large its pictures are"):
+        index_video(bare, cache=tmp_path / "cache")
+
+
+def test_a_packet_that_nothing_can_hold(clip: Clip, tmp_path: Path) -> None:
+    """An MP4 that says one of its frames takes 512 MB. FFmpeg gives up when it gets there."""
+    data, bad = bytearray(clip("h264_mp4").read_bytes()), tmp_path / "v.mp4"
+    sixth = data.index(b"stsz") + 16 + 5 * 4
+    data[sixth : sixth + 4] = b"\x20\0\0\0"
+    bad.write_bytes(data)
+    with pytest.raises(av.error.FFmpegError), av.open(str(bad)) as c:
+        list(c.demux(c.streams.video[0]))
+    with refused("unreadable_media"):
+        index_video(bad, cache=tmp_path / "cache")
+
+
 def test_pictures_are_not_larger_than_any_level_allows(
     clip: Clip, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

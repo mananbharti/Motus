@@ -22,7 +22,7 @@ import numpy.typing as npt
 
 from motus import errors
 from motus.bitstream import FrameType, make_parser
-from motus.media import FRAMES, codec, is_cover_art, open_media
+from motus.media import FRAMES, codec, is_cover_art, open_media, reading
 
 F64 = npt.NDArray[np.float64]
 I64 = npt.NDArray[np.int64]
@@ -86,7 +86,7 @@ def _rational(tb: object) -> Fraction:
 def read_tier0(path: str | Path, *, audio: bool = True, max_seconds: float | None = None) -> Tier0:
     """Demux ``path`` once and return per-packet statistics for video (and audio)."""
     t0 = time.perf_counter()
-    with open_media(path) as container:
+    with open_media(path) as container, reading(path):
         videos = [s for s in container.streams.video if not is_cover_art(s)]
         if not videos:
             raise errors.no_video_stream(str(path))
