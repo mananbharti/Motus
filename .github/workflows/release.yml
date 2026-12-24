@@ -8,6 +8,9 @@
 #   npm   the first version by hand (cd npm && npm publish), then "Trusted Publisher" in the
 #         package's settings with the same repository and workflow and the environment npm, and
 #         here a repository variable NPM with the value yes
+#   the registry of MCP servers, registry.modelcontextprotocol.io, trusts GitHub's word for whose
+#         repository this is; a repository variable MCP_REGISTRY with the value yes turns it on.
+#         The entry is server.json, and the README on PyPI has to name it
 name: release
 
 on:
@@ -108,3 +111,30 @@ jobs:
       - name: Publish
         working-directory: npm
         run: npm publish --tag latest
+
+  registry:
+    needs: pypi # the registry reads the README of the version that has just gone up
+    if: vars.MCP_REGISTRY == 'yes'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PROGRAM: https://github.com/modelcontextprotocol/registry/releases/download/v1.8.41/mcp-publisher_linux_amd64.tar.gz
+      SHA256: 19c312e8ca959461cdcd66dd64439a0cbfba0ba0ad546faf9ab2b69d66955821
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The program that writes entries
+        run: |
+          curl -fsSL -o program.tar.gz "$PROGRAM"
+          echo "$SHA256  program.tar.gz" | sha256sum --check
+          tar xzf program.tar.gz mcp-publisher
+      - name: Wait until PyPI shows the version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          curl -fsS -o /dev/null --retry 20 --retry-delay 15 --retry-all-errors \
+            "https://pypi.org/pypi/motus-mcp/$version/json"
+      - name: Publish
+        run: ./mcp-publisher login github-oidc && ./mcp-publisher publish

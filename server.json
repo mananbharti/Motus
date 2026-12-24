@@ -1,0 +1,30 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.mananbharti/motus-mcp",
+  "title": "MOTUS: video for AI agents",
+  "description": "Video input for AI agents: finds the frames that matter in a video, on your CPU, for few tokens.",
+  "version": "0.1.0-alpha.1",
+  "websiteUrl": "https://motus-mcp.pages.dev",
+  "repository": { "url": "https://github.com/mananbharti/Motus", "source": "github" },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "motus-mcp",
+      "version": "0.1.0a1",
+      "runtimeHint": "uvx",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        {
+          "name": "MOTUS_CACHE",
+          "description": "Folder for the analyses of videos and for downloads. The default is ~/.cache/motus.",
+          "format": "filepath"
+        },
+        {
+          "name": "MOTUS_WHISPER_DIR",
+          "description": "Folder with a speech recognition model of your own, for faster-whisper.",
+          "format": "filepath"
+        }
+      ]
+    }
+  ]
+}

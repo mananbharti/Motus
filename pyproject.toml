@@ -5,8 +5,24 @@ build-backend = "hatchling.build"
 [project]
 name = "motus-mcp"
 version = "0.1.0a1"
-description = "Video input for AI agents: finds the moments worth seeing from the compressed file, its sound and a few thumbnails, on the CPU, before any model sees the video."
+description = "Video MCP server for AI agents such as Claude Code, Codex and Cursor: finds the frames that matter in a video, on the CPU, for few tokens."
 readme = "README.md"
+keywords = [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "ai-agents",
+    "claude-code",
+    "codex",
+    "cursor",
+    "video",
+    "video-understanding",
+    "video-analysis",
+    "screen-recording",
+    "frame-selection",
+    "keyframe-extraction",
+    "vision-language-model",
+]
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Manan Bharti" }]
@@ -42,8 +58,9 @@ bench = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/mananbharti/Motus"
-Documentation = "https://github.com/mananbharti/Motus/blob/main/docs/how-it-works.md"
+Homepage = "https://motus-mcp.pages.dev"
+Documentation = "https://motus-mcp.pages.dev/docs"
+Source = "https://github.com/mananbharti/Motus"
 Issues = "https://github.com/mananbharti/Motus/issues"
 Changelog = "https://github.com/mananbharti/Motus/blob/main/CHANGELOG.md"
 

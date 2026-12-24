@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -75,6 +77,23 @@ def test_the_hint_of_the_server_leads_to_the_readme() -> None:
     there = target(ROOT / "README.md", HOW)
     assert there == (ROOT / "README.md", "quick-start")
     assert there[1] in anchors(there[0])
+
+
+def test_every_place_that_names_the_version_names_the_same() -> None:
+    """The registry of MCP servers takes an entry only if the README on PyPI names it."""
+    project = tomllib.loads(text(ROOT / "pyproject.toml"))["project"]
+    entry = json.loads(text(ROOT / "server.json"))
+    npm = json.loads(text(ROOT / "npm" / "package.json"))
+    [package] = entry["packages"]
+    assert (package["identifier"], package["version"]) == (project["name"], project["version"])
+    assert entry["version"] == npm["version"]
+    assert re.sub(r"-(a|b|rc)[a-z]*\.", r"\1", npm["version"]) == project["version"]
+    assert entry["name"] == npm["mcpName"]
+    assert f"<!-- mcp-name: {entry['name']} -->\n" in text(ROOT / "README.md")
+    assert len(entry["title"]) <= 100 and len(entry["description"]) <= 100, "the registry's limit"
+    source = "".join(text(p) for p in (ROOT / "src" / "motus").glob("*.py"))
+    for setting in package["environmentVariables"]:
+        assert f'"{setting["name"]}"' in source
 
 
 def test_the_changelog_knows_this_version() -> None:

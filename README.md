@@ -12,8 +12,8 @@
 showing to a vision-language model, before any model sees it. It runs on the CPU, works with every
 model that takes images, and comes as an MCP server and a command-line tool.
 
-**[Try it in your browser](https://motus-mcp.pages.dev/#yours)** with a video of your own. Nothing is
-uploaded.
+**[Try it in your browser](https://motus-mcp.pages.dev/#yours)** with a video of your own; nothing is
+uploaded. Or read the **[documentation](https://motus-mcp.pages.dev/docs)**.
 
 ![Two rows of eight frames from a two-minute recording. The evenly spaced ones miss an error that is on screen for one second. The ones MOTUS chose include it.](https://raw.githubusercontent.com/mananbharti/Motus/main/docs/images/demo.jpg)
 
@@ -58,8 +58,11 @@ Anywhere else, in the agent's MCP configuration:
 ```
 
 `npx -y motus-mcp` starts the same server, for those who are used to npm. It needs uv, too.
+[Add MOTUS to your agent](https://motus-mcp.pages.dev/docs/agents) has the settings for Claude Desktop,
+Codex, Cursor, VS Code, Gemini CLI and Zed.
 
-Then ask about a video: *"Watch ~/Videos/checkout.mp4. Why did the payment fail?"*
+Then ask about a video: *"Watch ~/Videos/checkout.mp4. Why did the payment fail?"* There is a page on
+[debugging from a screen recording](https://motus-mcp.pages.dev/docs/screen-recordings).
 
 ## Tools
 
@@ -137,3 +140,5 @@ are waiting for somebody. If you like where this is going, a star helps others f
 
 [MIT](https://github.com/mananbharti/Motus/blob/main/LICENSE). Not affiliated with
 [thu-ml/Motus](https://github.com/thu-ml/Motus), an unrelated world-model project.
+
+<!-- mcp-name: io.github.mananbharti/motus-mcp -->
